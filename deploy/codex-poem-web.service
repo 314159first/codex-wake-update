@@ -1,0 +1,39 @@
+[Unit]
+Description=Codex poem web control panel
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/root/codex-poem-web
+Environment=NODE_ENV=production
+Environment=PANEL_HOST=0.0.0.0
+Environment=PANEL_PORT=443
+Environment=PANEL_USERNAME=admin
+Environment=PANEL_TLS_CERT=/root/codex-poem-web/certs/server.crt
+Environment=PANEL_TLS_KEY=/root/codex-poem-web/certs/server.key
+Environment=PANEL_AUTH_FILE=/root/codex-poem-web/data/auth.json
+ExecStart=/usr/bin/node /root/codex-poem-web/server.mjs
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectClock=true
+ProtectControlGroups=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectSystem=full
+ReadWritePaths=/etc/systemd/system/multi-user.target.wants
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictRealtime=true
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,34 @@
+name: Test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Run tests
+        run: npm test
+
+      - name: Check shell syntax
+        run: bash -n bin/codex_poem_daemon.sh
+
+      - name: Check JavaScript syntax
+        run: |
+          node --check server.mjs
+          node --check bin/codex_recovery_pool.mjs
+          node --check bin/codex_tui_runner.mjs

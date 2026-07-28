@@ -1,0 +1,11 @@
+{
+  "name": "codex-poem-web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "create-auth": "node server.mjs --create-auth",
+    "start": "node server.mjs",
+    "test": "node --test"
+  }
+}

@@ -1,0 +1,26 @@
+node_modules/
+coverage/
+.nyc_output/
+
+# Runtime credentials and generated TLS material
+data/
+certs/
+auth.json
+*.key
+*.pem
+*.crt
+
+# Local configuration and runtime output
+.env
+*.env
+!*.env.example
+status.json
+*.log
+*.tsv
+*.lock
+codex-daily-*.txt
+
+# Local visual test output
+artifacts/
+
+.DS_Store
