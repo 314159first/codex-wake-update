@@ -13,10 +13,12 @@ Codex Wake 会以服务器上的已登录 Codex 身份发起请求，默认 Web 
 - Cookie 使用 `Secure`、`HttpOnly`、`SameSite=Strict` 和 `__Host-` 前缀。
 - Web 服务使用 HTTPS，并设置 CSP、HSTS、frame、MIME 和 referrer 等响应头。
 - 配置和任务通过临时文件加原子替换写入。
-- Codex TUI 在空的隔离工作目录、只读沙箱和不请求审批模式下运行。
+- 每个 API 账户使用独立 `CODEX_HOME`、认证文件、会话、恢复状态、历史和日志目录。
+- Codex TUI 在空的账户隔离工作目录、只读沙箱和不请求审批模式下运行。
 - 每次 TUI 使用一次性 Codex profile，只信任该槽位的隔离目录。
 - 会话清理只处理本 generation 创建且通过 UUID、cwd 和 originator 校验的会话。
-- 认证失败、客户端政策拒绝和本机错误会停止调度，避免无限请求。
+- 认证失败、客户端政策拒绝和本机错误只停止对应账户，避免无限请求并隔离故障。
+- 日志接口按账户 `auth.json` 精确脱敏，历史删除先进入 30 天回收站并记录审计事件。
 
 这些措施不能代替主机加固、网络隔离、正式证书、账号权限管理和上游服务安全评估。
 
@@ -66,9 +68,9 @@ grep -RIn --exclude-dir=.git --exclude-dir=public/vendor \
 面板需要调用：
 
 ```text
-systemctl start|stop|restart codex-poem.service
-systemctl enable|disable codex-poem.service
-journalctl -u codex-poem.service
+systemctl start|stop|restart codex-wake-account@<UUID>.service
+systemctl enable|disable codex-wake-account@<UUID>.service
+journalctl -u codex-wake-account@<UUID>.service
 ```
 
 默认 service 以 root 运行，并启用了 `NoNewPrivileges`、`PrivateTmp`、`PrivateDevices`、内核保护和只读系统目录等 systemd 加固项。由于它仍可管理目标服务并写入 `/root` 配置，面板账户泄露仍是严重事件。
@@ -77,8 +79,9 @@ journalctl -u codex-poem.service
 
 ## Codex 凭据
 
-- 使用运行 systemd 服务的同一用户执行 `codex login`。
-- 不要把 `~/.codex/auth.json`、access token、API Key 或完整 `config.toml` 复制到仓库。
+- 面板添加账户时，API Key 只通过 stdin 交给固定版本 Codex CLI；不要在命令行参数、日志或 service 环境中传递密钥。
+- 不要把 `~/.codex/auth.json`、`/root/.local/share/codex-wake/accounts/`、access token、API Key 或完整 `config.toml` 复制到仓库。
+- 导入服务器原账号只会复制认证到受保护的 UUID 目录，不会移动或改写人工交互使用的 `/root/.codex`。
 - 不要把 API Key 作为全局 service 环境长期保存，优先使用 Codex 官方登录机制或安全的凭据注入方式。
 - 定期运行 `codex login status`，并按组织策略轮换或撤销凭据。
 - 服务器转让、快照共享或故障日志外发前，先清除或隔离凭据与会话。
@@ -95,7 +98,7 @@ Codex 会话 JSONL、调度历史和生成输出可能包含：
 - 时间、工作目录和会话 UUID。
 - 上游错误与请求标识。
 
-不要把 `/root/.codex/sessions`、`codex_task_history.tsv` 或 journal 原文当作无敏感信息日志。分享问题时做最小化截取和脱敏。
+不要把任一账户的 `codex-home/sessions`、结构化历史、兼容 TSV、运行日志或 journal 原文当作无敏感信息。分享问题时做最小化截取和脱敏。
 
 ## 并发、成本和账号风险
 

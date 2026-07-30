@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { AccountLogStore } from '../lib/account_logs.mjs';
+import { accountPaths } from '../lib/accounts.mjs';
+
+test('account logs are isolated, redacted, downloadable, and independently clearable', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'codex-logs-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const id = '11111111-1111-4111-8111-111111111111';
+  const account = { id, name: '账户 A' };
+  const accountStore = { get: async (value) => { assert.equal(value, id); return account; }, paths: (value) => accountPaths(root, value) };
+  const logs = new AccountLogStore({ accountStore });
+  await logs.ensure(id);
+  const paths = accountPaths(root, id);
+  await fs.mkdir(paths.codexHome, { recursive: true });
+  await fs.writeFile(paths.codexAuth, '{"OPENAI_API_KEY":"arbitrary-log-secret-key"}\n');
+  await fs.appendFile(paths.runtimeLog, '[2026-07-30] started\nAuthorization: Bearer sk-secret-value-123456\narbitrary-log-secret-key\n');
+  await fs.writeFile(path.join(paths.logs, 'runtime.log.1'), 'old line\n');
+  const result = await logs.read(id, { limit: 20 });
+  assert.match(result.logs, /started/u);
+  assert.doesNotMatch(result.logs, /secret-value/u);
+  assert.doesNotMatch(result.logs, /arbitrary-log-secret-key/u);
+  const files = await logs.files(id);
+  assert.equal(files.files.length, 2);
+  const downloaded = await logs.download(id);
+  assert.doesNotMatch(downloaded.data.toString('utf8'), /secret-value/u);
+  assert.doesNotMatch(downloaded.data.toString('utf8'), /arbitrary-log-secret-key/u);
+  const clearedOld = await logs.clear(id, { scope: 'file', fileId: 'runtime.log.1' });
+  assert.equal(clearedOld.clearedFiles, 1);
+  await assert.rejects(fs.access(path.join(paths.logs, 'runtime.log.1')));
+  await logs.clear(id, { scope: 'all' });
+  assert.equal(await fs.readFile(paths.runtimeLog, 'utf8'), '');
+});

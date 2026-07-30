@@ -1,19 +1,22 @@
 # 故障排查
 
+> 当前版本默认使用账户池。先在面板确定账户 UUID，再检查 `codex-wake-account@<UUID>.service` 和该账户目录；`codex-poem.service`、`/run/codex-poem/status.json`、`/root/.codex` 仅用于尚未迁移的旧调度。不要为了排障重新启用旧服务，否则可能让同一身份被两套调度同时使用。
+
 排查顺序建议固定为：systemd 状态、配置检查、服务日志、实时状态文件、Codex 登录、tmux 与文件权限。不要一开始就删除恢复状态或 Codex 会话。
 
 ## 1. 快速采集状态
 
 ```bash
 systemctl status codex-poem-web.service --no-pager
-systemctl status codex-poem.service --no-pager
-systemctl show codex-poem.service -p ActiveState -p SubState -p Result -p MainPID
+systemctl list-units 'codex-wake-account@*.service' --all --no-pager
+systemctl show 'codex-wake-account@<UUID>.service' -p ActiveState -p SubState -p Result -p MainPID -p UnitFileState
 
 journalctl -u codex-poem-web.service -n 100 --no-pager
-journalctl -u codex-poem.service -n 200 --no-pager
+journalctl -u 'codex-wake-account@<UUID>.service' -n 200 --no-pager
 
 CONFIG_FILE=/root/codex-poem.env /root/codex_poem_daemon.sh --check-config
-sed -n '1,200p' /run/codex-poem/status.json
+sed -n '1,200p' /root/.local/share/codex-wake/accounts/<UUID>/status.json
+tail -n 200 /root/.local/share/codex-wake/accounts/<UUID>/logs/runtime.log
 ```
 
 分享日志前应删除 API Key、访问令牌、中转地址、完整提示、生成内容和会话 UUID 等敏感信息。

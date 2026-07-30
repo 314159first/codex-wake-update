@@ -1,0 +1,13 @@
+/root/.local/share/codex-wake/accounts/*/logs/runtime.log {
+    daily
+    size 20M
+    rotate 5
+    maxage 14
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+    create 0600 root root
+    su root root
+}

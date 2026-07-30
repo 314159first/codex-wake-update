@@ -54,6 +54,7 @@
         <button class="nav-item active" type="button" data-page="overview"><i data-lucide="layout-dashboard"></i><span>运行概览</span></button>
         <button class="nav-item" type="button" data-page="schedule"><i data-lucide="calendar-clock"></i><span>计划参数</span><span id="dirty-dot" class="dirty-dot" hidden></span></button>
         <button class="nav-item" type="button" data-page="tasks"><i data-lucide="list-checks"></i><span>任务类型</span></button>
+        <button class="nav-item" type="button" data-page="api-accounts"><i data-lucide="key-round"></i><span>API 账户</span></button>
         <button class="nav-item" type="button" data-page="history"><i data-lucide="history"></i><span>生成记录</span></button>
         <button class="nav-item" type="button" data-page="logs"><i data-lucide="scroll-text"></i><span>运行日志</span></button>
       </nav>
@@ -82,23 +83,21 @@
               <div id="service-icon" class="service-icon"><i data-lucide="pause"></i></div>
               <div>
                 <div class="status-title-row">
-                  <h2 id="service-title">读取服务状态</h2>
+                  <h2 id="service-title">读取账户池状态</h2>
                   <span id="service-badge" class="badge neutral">未知</span>
                 </div>
-                <p id="service-description">正在获取 systemd 与任务运行信息。</p>
+                <p id="service-description">正在汇总各 API 账户的调度与 TUI 运行信息。</p>
               </div>
             </div>
-            <div class="service-actions" aria-label="服务操作">
-              <button id="start-service" class="button primary" type="button"><i data-lucide="play"></i><span>启动</span></button>
-              <button id="stop-service" class="button danger-quiet" type="button"><i data-lucide="square"></i><span>停止</span></button>
-              <button id="restart-service" class="icon-button" type="button" title="重启服务" aria-label="重启服务"><i data-lucide="rotate-cw"></i></button>
+            <div class="service-actions" aria-label="账户池操作">
+              <button id="manage-accounts" class="button primary" type="button"><i data-lucide="users-round"></i><span>管理账户</span></button>
             </div>
           </div>
 
           <div class="summary-grid">
             <article class="summary-item">
               <span class="summary-icon green"><i data-lucide="clock-3"></i></span>
-              <div><span>下一动作</span><strong id="next-action">--</strong><small id="next-action-time">等待状态同步</small></div>
+              <div><span>最早下一动作</span><strong id="next-action">--</strong><small id="next-action-time">等待状态同步</small></div>
             </article>
             <article class="summary-item">
               <span class="summary-icon blue"><i data-lucide="circle-check"></i></span>
@@ -121,18 +120,18 @@
 
             <section class="panel-section">
               <div class="section-heading">
-                <div><p class="eyebrow">系统行为</p><h2>服务设置</h2></div>
-              </div>
-              <div class="setting-row">
-                <div><strong>开机自动启动</strong><small>服务器重启后自动恢复定时服务</small></div>
-                <label class="switch"><input id="autostart-toggle" type="checkbox"><span></span><em>关闭</em></label>
+                <div><p class="eyebrow">集中汇总</p><h2>账户池状态</h2></div>
               </div>
               <dl class="detail-list">
-                <div><dt>当前阶段</dt><dd id="phase-value">--</dd></div>
+                <div><dt>账户总数</dt><dd id="pool-account-count">--</dd></div>
+                <div><dt>正在运行</dt><dd id="pool-running-count">--</dd></div>
+                <div><dt>已启用自启</dt><dd id="pool-enabled-count">--</dd></div>
+                <div><dt>异常账户</dt><dd id="pool-failed-count">--</dd></div>
+                <div><dt>汇总阶段</dt><dd id="phase-value">--</dd></div>
                 <div><dt>执行模式</dt><dd id="execution-mode-value">串行生成</dd></div>
-                <div><dt>活动进程</dt><dd id="worker-count-value">--</dd></div>
-                <div><dt>恢复进度</dt><dd id="recovery-progress-value">--</dd></div>
-                <div><dt>进程 PID</dt><dd id="pid-value">--</dd></div>
+                <div><dt>活动 TUI</dt><dd id="worker-count-value">--</dd></div>
+                <div><dt>近一分钟启动</dt><dd id="pool-start-rate">--</dd></div>
+                <div><dt>恢复启动进度</dt><dd id="recovery-progress-value">--</dd></div>
                 <div><dt>配置版本</dt><dd id="revision-value">--</dd></div>
                 <div><dt>状态更新时间</dt><dd id="status-updated">--</dd></div>
               </dl>
@@ -141,7 +140,7 @@
 
           <section id="recovery-monitor" class="panel-section recovery-monitor" hidden>
             <div class="section-heading">
-              <div><p class="eyebrow">Codex TUI</p><h2>恢复槽位</h2></div>
+              <div><p class="eyebrow">Codex TUI</p><h2>账户池恢复槽位</h2></div>
               <span id="recovery-generation" class="recovery-generation muted-text">--</span>
             </div>
             <div class="recovery-table-scroll">
@@ -156,7 +155,7 @@
         <section id="page-schedule" class="page" aria-labelledby="page-title">
           <form id="config-form" novalidate>
             <div class="page-intro">
-              <div><p>控制服务在哪些时段运行，以及每次请求之间的等待策略。</p><span id="config-state" class="save-state"><i data-lucide="circle-check"></i>配置已同步</span></div>
+              <div><p>这是账户池共享计划；保存后会逐个重启当前正在运行的账户，停用账户不会启动。</p><span id="config-state" class="save-state"><i data-lucide="circle-check"></i>配置已同步</span></div>
               <div class="toolbar-actions">
                 <button id="discard-config" class="button secondary" type="button" disabled>放弃修改</button>
                 <button id="save-config" class="button primary" type="submit" disabled><i data-lucide="save"></i><span>保存并应用</span></button>
@@ -165,7 +164,7 @@
 
             <section class="form-section">
               <div class="section-heading bordered">
-                <div><h2>允许生成的时间段</h2><p>时间段按服务器时区 Asia/Shanghai 执行，不支持跨越午夜。</p></div>
+                <div><h2>所有账户允许生成的时间段</h2><p>每个启用账户按服务器时区 Asia/Shanghai 独立执行，不支持跨越午夜。</p></div>
                 <button id="add-window" class="button secondary compact" type="button"><i data-lucide="plus"></i><span>添加时段</span></button>
               </div>
               <div id="windows-editor" class="windows-editor"></div>
@@ -233,9 +232,9 @@
                   <div class="policy-row"><div><strong>内容重复</strong><small>命中最近内容去重范围</small></div><div class="segmented-control compact" role="radiogroup" aria-label="内容重复处理" data-action-group="duplicateContentAction"></div></div>
                   <div class="policy-row"><div><strong>未知错误</strong><small>无法归入已知类别的异常</small></div><div class="segmented-control compact" role="radiogroup" aria-label="未知错误处理" data-action-group="unknownErrorAction"></div></div>
                   <div class="policy-row locked"><div><strong>429 请求限流</strong><small>停止扩容并按限流等待</small></div><span><i data-lucide="lock-keyhole"></i>限流暂停</span></div>
-                  <div class="policy-row locked"><div><strong>中转站拒绝客户端</strong><small>识别“This channel does not allow the current client”</small></div><span><i data-lucide="lock-keyhole"></i>停止服务</span></div>
-                  <div class="policy-row locked"><div><strong>401 / 403 认证失败</strong><small>避免无效凭据持续请求</small></div><span><i data-lucide="lock-keyhole"></i>停止服务</span></div>
-                  <div class="policy-row locked"><div><strong>配置、权限或写入错误</strong><small>需要人工检查本机环境</small></div><span><i data-lucide="lock-keyhole"></i>停止服务</span></div>
+                  <div class="policy-row locked"><div><strong>中转站拒绝客户端</strong><small>识别“This channel does not allow the current client”</small></div><span><i data-lucide="lock-keyhole"></i>停止当前账户</span></div>
+                  <div class="policy-row locked"><div><strong>401 / 403 认证失败</strong><small>避免无效凭据持续请求</small></div><span><i data-lucide="lock-keyhole"></i>停止当前账户</span></div>
+                  <div class="policy-row locked"><div><strong>配置、权限或写入错误</strong><small>需要人工检查本机环境</small></div><span><i data-lucide="lock-keyhole"></i>停止当前账户</span></div>
                 </div>
               </fieldset>
             </section>
@@ -244,7 +243,7 @@
 
         <section id="page-tasks" class="page" aria-labelledby="page-title">
           <div class="page-intro">
-            <div><p>维护随机选择的内容类型与生成说明，保存后下一轮自动生效。</p><span id="task-count" class="muted-text">-- 个任务</span></div>
+            <div><p>这是所有账户共享的任务库；保存后，各账户从自己的下一轮开始使用。</p><span id="task-count" class="muted-text">-- 个任务</span></div>
             <button id="add-task" class="button primary" type="button"><i data-lucide="plus"></i><span>添加任务</span></button>
           </div>
           <div class="table-toolbar">
@@ -261,13 +260,24 @@
         </section>
 
         <section id="page-history" class="page" aria-labelledby="page-title">
-          <div class="page-intro"><div><p>查看已写入历史文件的生成结果。</p><span id="history-total" class="muted-text">-- 条记录</span></div></div>
+          <div class="page-intro">
+            <div><p>按账户查看和管理生成结果，删除的记录会在回收站保留 30 天。</p><span id="history-total" class="muted-text">-- 条记录</span></div>
+            <div class="view-switch" role="group" aria-label="记录状态">
+              <button class="active" type="button" data-history-view="active"><i data-lucide="list-checks"></i><span>有效记录</span></button>
+              <button type="button" data-history-view="trash"><i data-lucide="trash-2"></i><span>回收站</span></button>
+            </div>
+          </div>
           <form id="history-filters" class="filter-bar">
+            <label class="field compact-field"><span>API 账户</span><select id="history-account"><option value="all">全部账户</option></select></label>
             <label class="field compact-field"><span>日期</span><input id="history-date" type="date"></label>
             <label class="field compact-field grow"><span>关键词</span><input id="history-query" type="search" placeholder="任务编号、名称或内容"></label>
             <button class="button secondary align-end" type="submit"><i data-lucide="search"></i><span>筛选</span></button>
             <button id="reset-history" class="text-button align-end" type="button">重置</button>
           </form>
+          <div id="history-selection-bar" class="selection-bar" hidden>
+            <span id="history-selection-count">已选择 0 条</span>
+            <button id="delete-selected-history" class="button danger-quiet compact" type="button"><i data-lucide="trash-2"></i><span>移入回收站</span></button>
+          </div>
           <div id="history-list" class="history-list"><p class="empty-state">正在加载生成记录</p></div>
           <div class="pagination">
             <button id="history-prev" class="button secondary compact" type="button" disabled><i data-lucide="chevron-left"></i><span>上一页</span></button>
@@ -276,14 +286,120 @@
           </div>
         </section>
 
+        <section id="page-api-accounts" class="page" aria-labelledby="page-title">
+          <div class="page-intro">
+            <div><p>每个账户使用独立的 Codex 配置、认证、会话、恢复状态和生成记录。</p><span id="api-account-count" class="muted-text">-- 个账户</span></div>
+            <div class="toolbar-actions">
+              <button id="import-legacy-account" class="button secondary" type="button" hidden><i data-lucide="import"></i><span>导入服务器原账号</span></button>
+              <button id="add-api-account" class="button primary" type="button"><i data-lucide="plus"></i><span>添加账户</span></button>
+            </div>
+          </div>
+
+          <div id="api-accounts-index">
+            <section id="legacy-account-banner" class="legacy-account-banner" hidden>
+              <span class="summary-icon blue"><i data-lucide="server"></i></span>
+              <div><strong id="legacy-account-title">服务器原账号</strong><p id="legacy-account-summary">正在检查现有 Codex 身份</p></div>
+              <button id="legacy-account-action" class="button secondary compact" type="button"><i data-lucide="arrow-right"></i><span>查看</span></button>
+            </section>
+
+            <div class="account-resource-band">
+              <div><span>固定 Codex CLI</span><strong id="account-cli-version">检查中</strong><small id="account-cli-path">--</small></div>
+              <div><span>活动 TUI</span><strong id="global-active-tui">--</strong><small>所有账户合计</small></div>
+              <div><span>近一分钟启动</span><strong id="global-start-rate">--</strong><small>成功、失败与测试均计数</small></div>
+              <div><span>运行账户</span><strong id="running-account-count">--</strong><small>独立完成唤醒</small></div>
+            </div>
+
+            <form id="account-limits-form" class="form-section account-limits-form" novalidate>
+              <div class="section-heading bordered">
+                <div><h2>全局资源上限</h2><p>所有隔离账户共同遵守，修改后下一次 TUI 启动立即生效。</p></div>
+                <button id="save-account-limits" class="button secondary compact" type="submit"><i data-lucide="save"></i><span>保存上限</span></button>
+              </div>
+              <div class="form-grid two">
+                <label class="field"><span>最多活动 TUI</span><span class="unit-input"><input name="globalMaxActiveTui" type="number" min="1" max="200" step="1" required><em>个</em></span><small class="field-error" data-error-for="globalMaxActiveTui"></small></label>
+                <label class="field"><span>每分钟最大启动总数</span><span class="unit-input"><input name="globalMaxStartsPerMinute" type="number" min="1" max="2000" step="1" required><em>个</em></span><small class="field-error" data-error-for="globalMaxStartsPerMinute"></small></label>
+              </div>
+            </form>
+
+            <div id="api-accounts-list" class="api-accounts-list"><p class="empty-state">正在读取 API 账户</p></div>
+          </div>
+
+          <div id="api-account-detail" class="account-detail" hidden>
+            <header class="account-detail-header">
+              <button id="back-to-api-accounts" class="icon-button" type="button" title="返回账户列表" aria-label="返回账户列表"><i data-lucide="arrow-left"></i></button>
+              <span class="api-account-icon"><i data-lucide="key-round"></i></span>
+              <div><div class="api-account-title"><h2 id="detail-account-name">账户详情</h2><span id="detail-account-badge" class="badge neutral">--</span></div><p id="detail-account-id" class="api-account-endpoint">--</p></div>
+              <div id="detail-account-actions" class="toolbar-actions"></div>
+            </header>
+            <nav class="detail-tabs" aria-label="账户详情">
+              <button class="active" type="button" data-account-tab="overview"><i data-lucide="layout-dashboard"></i><span>概览</span></button>
+              <button type="button" data-account-tab="runtime"><i data-lucide="activity"></i><span>并发进程</span></button>
+              <button type="button" data-account-tab="history"><i data-lucide="history"></i><span>生成记录</span></button>
+              <button type="button" data-account-tab="logs"><i data-lucide="scroll-text"></i><span>日志</span></button>
+              <button type="button" data-account-tab="settings"><i data-lucide="settings-2"></i><span>设置</span></button>
+            </nav>
+
+            <section id="account-tab-overview" class="account-tab active">
+              <div id="detail-account-metrics" class="account-detail-metrics"></div>
+              <section class="form-section account-detail-message"><div class="section-heading bordered"><div><h2>最近运行信息</h2><p id="detail-account-summary">--</p></div></div><dl id="detail-account-overview" class="detail-list"></dl></section>
+            </section>
+
+            <section id="account-tab-runtime" class="account-tab">
+              <section id="api-account-runtime" class="form-section account-runtime">
+                <div class="section-heading bordered">
+                  <div><p class="eyebrow">实时运行状态</p><h2 id="account-runtime-title">账户槽位</h2><p id="account-runtime-summary">--</p></div>
+                  <span id="account-runtime-generation" class="muted-text">--</span>
+                </div>
+                <div class="recovery-table-scroll account-worker-scroll">
+                  <div class="recovery-table recovery-table-head" aria-hidden="true">
+                    <span>槽位</span><span>任务</span><span>状态</span><span>会话 UUID</span><span>PID</span><span>启动 / 重启</span><span>运行时间</span><span>最近错误</span>
+                  </div>
+                  <div id="account-runtime-workers" class="recovery-workers"></div>
+                </div>
+              </section>
+            </section>
+
+            <section id="account-tab-history" class="account-tab">
+              <div class="section-toolbar"><div><h2>该账户的生成记录</h2><span id="detail-history-total" class="muted-text">-- 条记录</span></div><div class="toolbar-actions"><button id="manage-account-history" class="button secondary compact" type="button"><i data-lucide="list-filter"></i><span>完整管理</span></button><button id="refresh-detail-history" class="icon-button" type="button" title="刷新记录" aria-label="刷新记录"><i data-lucide="refresh-cw"></i></button></div></div>
+              <div id="detail-history-list" class="history-list"><p class="empty-state">正在读取生成记录</p></div>
+            </section>
+
+            <section id="account-tab-logs" class="account-tab">
+              <div class="log-toolbar account-log-toolbar">
+                <label class="select-field log-file-select"><span class="sr-only">日志文件</span><select id="detail-log-file"><option value="runtime.log">runtime.log</option></select><i data-lucide="chevron-down"></i></label>
+                <div class="toolbar-actions"><button id="download-detail-log" class="button secondary compact" type="button"><i data-lucide="download"></i><span>下载</span></button><button id="clear-detail-log" class="button danger-quiet compact" type="button"><i data-lucide="eraser"></i><span>清空文件</span></button><button id="refresh-account-logs" class="icon-button" type="button" title="刷新账户日志" aria-label="刷新账户日志"><i data-lucide="refresh-cw"></i></button></div>
+              </div>
+              <div id="account-log-viewer" class="log-viewer account-log-viewer" tabindex="0"><p class="log-empty">正在读取账户日志</p></div>
+            </section>
+
+            <section id="account-tab-settings" class="account-tab">
+              <section class="form-section">
+                <div class="section-heading bordered"><div><h2>账户设置</h2><p>修改配置或密钥时，只会重启并清理当前账户的恢复会话。</p></div></div>
+                <dl id="detail-account-settings" class="detail-list account-settings-list"></dl>
+                <div id="detail-settings-actions" class="api-account-actions"></div>
+              </section>
+            </section>
+          </div>
+        </section>
+
         <section id="page-logs" class="page" aria-labelledby="page-title">
           <div class="page-intro">
-            <div><p>查看 codex-poem.service 最近的 systemd 日志。</p><span id="logs-updated" class="muted-text">尚未刷新</span></div>
+            <div><p>按账户查看运行日志、轮转文件并执行下载或清理。</p><span id="logs-updated" class="muted-text">尚未刷新</span></div>
             <button id="refresh-logs" class="button secondary" type="button"><i data-lucide="refresh-cw"></i><span>刷新日志</span></button>
           </div>
           <div class="log-toolbar">
             <label class="search-box"><i data-lucide="search"></i><input id="log-search" type="search" placeholder="筛选当前日志"></label>
-            <label class="select-field"><span class="sr-only">日志行数</span><select id="log-limit"><option value="100">最近 100 行</option><option value="200" selected>最近 200 行</option><option value="500">最近 500 行</option></select><i data-lucide="chevron-down"></i></label>
+            <div class="toolbar-actions log-selectors">
+              <label class="select-field account-select"><span class="sr-only">API 账户</span><select id="log-account"><option value="all">全部账户</option></select><i data-lucide="chevron-down"></i></label>
+              <label class="select-field log-file-select"><span class="sr-only">日志文件</span><select id="log-file" disabled><option value="runtime.log">runtime.log</option></select><i data-lucide="chevron-down"></i></label>
+              <label class="select-field"><span class="sr-only">日志行数</span><select id="log-limit"><option value="100">最近 100 行</option><option value="200" selected>最近 200 行</option><option value="500">最近 500 行</option></select><i data-lucide="chevron-down"></i></label>
+            </div>
+          </div>
+          <div id="log-actions" class="log-actions" hidden>
+            <button id="download-log" class="button secondary compact" type="button"><i data-lucide="download"></i><span>下载当前文件</span></button>
+            <button id="clear-log-file" class="button danger-quiet compact" type="button"><i data-lucide="eraser"></i><span>清空当前文件</span></button>
+            <label class="field inline-date"><span>删除此日期前的轮转日志</span><input id="log-clear-before" type="date"></label>
+            <button id="clear-old-logs" class="button danger-quiet compact" type="button"><i data-lucide="calendar-x"></i><span>删除旧日志</span></button>
+            <button id="clear-all-logs" class="button danger compact" type="button"><i data-lucide="trash-2"></i><span>清空该账户全部日志</span></button>
           </div>
           <div id="log-viewer" class="log-viewer" tabindex="0" aria-label="运行日志"><p class="log-empty">正在读取日志</p></div>
         </section>
@@ -311,6 +427,7 @@
       <button class="active" type="button" data-page="overview"><i data-lucide="layout-dashboard"></i><span>概览</span></button>
       <button type="button" data-page="schedule"><i data-lucide="calendar-clock"></i><span>计划</span></button>
       <button type="button" data-page="tasks"><i data-lucide="list-checks"></i><span>任务</span></button>
+      <button type="button" data-page="api-accounts"><i data-lucide="key-round"></i><span>API</span></button>
       <button type="button" data-page="history"><i data-lucide="history"></i><span>记录</span></button>
       <button type="button" data-page="logs"><i data-lucide="scroll-text"></i><span>日志</span></button>
       <button type="button" data-page="account"><i data-lucide="user-round"></i><span>我的</span></button>
@@ -338,6 +455,41 @@
       <label class="field"><span>生成说明</span><textarea id="task-hint" name="hint" rows="4" maxlength="2000" required placeholder="描述希望 Codex 生成的内容"></textarea><small class="field-error" data-error-for="taskHint"></small></label>
       <p id="task-form-message" class="form-message error" hidden></p>
       <div class="modal-actions"><button class="button secondary" type="button" data-close-task-dialog>取消</button><button id="save-task" class="button primary" type="submit" value="default"><i data-lucide="save"></i><span>保存任务</span></button></div>
+    </form>
+  </dialog>
+
+  <dialog id="api-account-dialog" class="modal account-modal">
+    <form id="api-account-form" method="dialog" novalidate>
+      <div class="modal-heading"><div><p class="eyebrow">隔离 API 账户</p><h2 id="api-account-dialog-title">添加账户</h2></div><button class="icon-button" type="button" data-close-api-account-dialog aria-label="关闭" title="关闭"><i data-lucide="x"></i></button></div>
+      <input id="api-account-id" type="hidden">
+      <label class="field"><span>账户名称</span><input id="api-account-name" name="name" type="text" maxlength="80" required placeholder="例如：中转站 A"><small class="field-error" data-error-for="apiAccountName"></small></label>
+      <label class="field"><span>Responses API 地址</span><input id="api-account-base-url" name="baseUrl" type="url" maxlength="2048" required placeholder="https://example.com/v1"><small class="field-help">仅支持 Responses API；公网地址必须使用 HTTPS</small><small class="field-error" data-error-for="apiAccountBaseUrl"></small></label>
+      <label class="field"><span>模型</span><input id="api-account-model" name="model" type="text" maxlength="200" required placeholder="gpt-5.6-sol"><small class="field-error" data-error-for="apiAccountModel"></small></label>
+      <label id="api-account-key-field" class="field"><span>API Key</span><span class="input-with-action"><input id="api-account-key" name="apiKey" type="password" maxlength="4096" autocomplete="new-password" required><button class="input-icon" type="button" data-toggle-password="api-account-key" aria-label="显示 API Key" title="显示 API Key"><i data-lucide="eye"></i></button></span><small class="field-help">密钥只通过 stdin 交给该账户的 Codex CLI 登录，不会在接口中返回</small><small class="field-error" data-error-for="apiAccountKey"></small></label>
+      <p id="api-account-form-message" class="form-message error" hidden></p>
+      <div class="modal-actions"><button class="button secondary" type="button" data-close-api-account-dialog>取消</button><button id="save-api-account" class="button primary" type="submit"><i data-lucide="save"></i><span>创建账户</span></button></div>
+    </form>
+  </dialog>
+
+  <dialog id="api-key-dialog" class="modal account-modal">
+    <form id="api-key-form" method="dialog" novalidate>
+      <div class="modal-heading"><div><p class="eyebrow">认证隔离</p><h2 id="api-key-dialog-title">更换 API Key</h2></div><button class="icon-button" type="button" data-close-api-key-dialog aria-label="关闭" title="关闭"><i data-lucide="x"></i></button></div>
+      <input id="api-key-account-id" type="hidden">
+      <label class="field"><span>新 API Key</span><span class="input-with-action"><input id="replacement-api-key" name="apiKey" type="password" maxlength="4096" autocomplete="new-password" required><button class="input-icon" type="button" data-toggle-password="replacement-api-key" aria-label="显示 API Key" title="显示 API Key"><i data-lucide="eye"></i></button></span><small class="field-error" data-error-for="replacementApiKey"></small></label>
+      <p id="api-key-form-message" class="form-message error" hidden></p>
+      <div class="modal-actions"><button class="button secondary" type="button" data-close-api-key-dialog>取消</button><button id="replace-api-key" class="button primary" type="submit"><i data-lucide="key-round"></i><span>验证并更换</span></button></div>
+    </form>
+  </dialog>
+
+  <dialog id="history-edit-dialog" class="modal account-modal">
+    <form id="history-edit-form" method="dialog" novalidate>
+      <div class="modal-heading"><div><p class="eyebrow">生成记录</p><h2>编辑记录</h2></div><button class="icon-button" type="button" data-close-history-dialog aria-label="关闭" title="关闭"><i data-lucide="x"></i></button></div>
+      <input id="history-edit-account-id" type="hidden"><input id="history-edit-record-id" type="hidden"><input id="history-edit-revision" type="hidden">
+      <label class="field"><span>任务编号</span><input id="history-edit-task-id" name="taskId" type="number" min="1" step="1" required><small class="field-error" data-error-for="historyTaskId"></small></label>
+      <label class="field"><span>任务名称</span><input id="history-edit-task-name" name="taskName" type="text" maxlength="200" required><small class="field-error" data-error-for="historyTaskName"></small></label>
+      <label class="field"><span>生成内容</span><textarea id="history-edit-content" name="content" rows="5" maxlength="10000" required></textarea><small class="field-error" data-error-for="historyContent"></small></label>
+      <p id="history-edit-message" class="form-message error" hidden></p>
+      <div class="modal-actions"><button class="button secondary" type="button" data-close-history-dialog>取消</button><button id="save-history-record" class="button primary" type="submit"><i data-lucide="save"></i><span>保存修改</span></button></div>
     </form>
   </dialog>
 

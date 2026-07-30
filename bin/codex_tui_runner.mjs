@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { createGlobalLimiterFromEnv } from './codex_global_limiter.mjs';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
@@ -217,6 +218,8 @@ export function createCodexTuiRunner({
   tmuxSocket = `codex-wake-${crypto.createHash('sha256').update(String(workRoot || '')).digest('hex').slice(0, 12)}`,
   pollIntervalMs = 150,
   classifyFailure = defaultClassifyFailure,
+  environment = process.env,
+  limiter = createGlobalLimiterFromEnv(environment),
   log = () => {}
 }) {
   if (!workRoot) throw new Error('workRoot is required for the Codex TUI runner');
@@ -232,6 +235,27 @@ export function createCodexTuiRunner({
     if (sessionId && !isSchedulerSessionId(sessionId)) return { status: 'error', category: 'local', detail: 'invalid saved Codex session id' };
     if (sessionId && !sessionFile) sessionFile = await resolveSessionFile(sessionsRoot, sessionId);
     if (sessionId && !sessionFile) return { status: 'error', category: 'session_missing', detail: 'saved Codex session file no longer exists', sessionId };
+
+    let globalLease = null;
+    const releaseGlobalLease = async () => {
+      if (!globalLease) return;
+      const lease = globalLease;
+      globalLease = null;
+      await lease.release().catch((error) => log(`unable to release global TUI lease: ${error.message}`));
+    };
+    if (limiter) {
+      try {
+        globalLease = await limiter.acquire({
+          ttlMs: (timeoutSeconds + 120) * 1000,
+          signal,
+          onWait: async (waiting) => onState({ globalWait: waiting.reason, globalLimits: waiting })
+        });
+        await onState({ globalWait: null, globalLimits: globalLease.snapshot });
+      } catch (error) {
+        if (error.code === 'ABORT_ERR') return { status: 'error', category: 'cancelled', detail: 'worker canceled while waiting for global capacity', sessionId, sessionFile };
+        return { status: 'error', category: 'local', detail: clampText(`global TUI limiter failed: ${error.message}`), sessionId, sessionFile };
+      }
+    }
 
     const previousFiles = sessionId ? new Set() : new Set(await listJsonlFiles(sessionsRoot));
     const initialOffset = sessionFile ? (await fs.stat(sessionFile).catch(() => ({ size: 0 }))).size : 0;
@@ -249,11 +273,13 @@ export function createCodexTuiRunner({
       await fs.mkdir(codexHome, { recursive: true, mode: 0o700 });
       await fs.writeFile(profileFile, `[projects.${JSON.stringify(cwd)}]\ntrust_level = "trusted"\n`, { mode: 0o600, flag: 'wx' });
     } catch (error) {
+      await releaseGlobalLease();
       return { status: 'error', category: 'local', detail: clampText(`unable to create scoped Codex profile: ${error.message}`), sessionId, sessionFile };
     }
     const command = makeTuiCommand({ codexBin, cwd, prompt, sessionId, profileName });
     const tmuxSession = `cw-${safeGeneration.slice(0, 8)}-${safeSlot.slice(0, 20)}-${suffix}`;
-    const tmux = (...args) => runProcess(tmuxBin, ['-L', tmuxSocket, '-f', '/dev/null', ...args]);
+    const runnerEnvironment = { ...environment, CODEX_HOME: codexHome };
+    const tmux = (...args) => runProcess(tmuxBin, ['-L', tmuxSocket, '-f', '/dev/null', ...args], { env: runnerEnvironment });
     const target = `${tmuxSession}:0.0`;
     let closed = false;
     let closeCode = null;
@@ -267,6 +293,7 @@ export function createCodexTuiRunner({
     const created = await tmux('new-session', '-d', '-s', tmuxSession, '-x', '120', '-y', '40');
     if (created.code !== 0) {
       await fs.rm(profileFile, { force: true });
+      await releaseGlobalLease();
       const detail = created.spawnError?.message || lastLogLines(created.output) || `tmux exited with ${created.code ?? created.signal ?? 'unknown status'}`;
       return { status: 'error', category: 'local', detail: clampText(detail), sessionId, sessionFile };
     }
@@ -274,12 +301,14 @@ export function createCodexTuiRunner({
     if (configured.code !== 0) {
       await tmux('kill-session', '-t', tmuxSession);
       await fs.rm(profileFile, { force: true });
+      await releaseGlobalLease();
       return { status: 'error', category: 'local', detail: clampText(lastLogLines(configured.output) || 'unable to configure tmux session'), sessionId, sessionFile };
     }
     const started = await tmux('respawn-pane', '-k', '-t', target, command);
     if (started.code !== 0) {
       await tmux('kill-session', '-t', tmuxSession);
       await fs.rm(profileFile, { force: true });
+      await releaseGlobalLease();
       return { status: 'error', category: 'local', detail: clampText(lastLogLines(started.output) || 'unable to start Codex in tmux'), sessionId, sessionFile };
     }
     const pane = await tmux('display-message', '-p', '-t', target, '#{pane_pid}');
@@ -376,12 +405,13 @@ export function createCodexTuiRunner({
         }
       }
       await fs.rm(profileFile, { force: true });
+      await releaseGlobalLease();
     }
   }
 
   async function deleteSession(sessionId) {
     if (!isSchedulerSessionId(sessionId)) throw new Error(`refusing to delete invalid Codex session id: ${sessionId}`);
-    const child = spawn(codexBin, ['delete', '--force', sessionId], { stdio: ['ignore', 'pipe', 'pipe'], env: process.env });
+    const child = spawn(codexBin, ['delete', '--force', sessionId], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...environment, CODEX_HOME: codexHome } });
     let output = '';
     child.stdout.on('data', (chunk) => { output = appendBounded(output, chunk, 16 * 1024); });
     child.stderr.on('data', (chunk) => { output = appendBounded(output, chunk, 16 * 1024); });

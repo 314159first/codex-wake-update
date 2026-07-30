@@ -1,5 +1,7 @@
 # 部署指南
 
+> 本文保留了完整的系统依赖、TLS 和诊断背景，其中直接启用 `codex-poem.service`、共用 `/root/.codex` 的步骤属于旧单账户兼容模式。当前新部署请先按 [README](../README.md) 使用 `bin/install_runtime.sh` 和固定 Codex CLI，再从面板添加账户或事务化导入服务器原账号。迁移完成后只操作 `codex-wake-account@<UUID>.service`，不要重新启用旧服务。升级与回滚以 [OPERATIONS.md](OPERATIONS.md) 为准。
+
 本文从一台新 Linux 服务器开始，说明如何安装、验收、更新和移除 Codex Wake。默认部署使用 root、systemd 和 `/root/codex-poem-web`，与仓库内的 service 模板一致。
 
 ## 1. 部署前检查

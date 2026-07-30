@@ -177,6 +177,8 @@ function newSlot(task, index) {
     restartCount: 0,
     startedAt: null,
     endedAt: null,
+    globalWait: null,
+    globalLimits: null,
     lastCategory: null,
     lastError: null
   };
@@ -306,6 +308,8 @@ function recoverySnapshot(state, config) {
     restartCount: slot.restartCount,
     startedAt: slot.startedAt,
     endedAt: slot.endedAt,
+    globalWait: slot.globalWait || null,
+    globalLimits: slot.globalLimits || null,
     elapsedSeconds: slot.startedAt && slot.status === 'running' ? Math.max(0, Math.floor((now - Date.parse(slot.startedAt)) / 1000)) : null,
     lastCategory: slot.lastCategory,
     lastError: slot.lastError
@@ -415,6 +419,7 @@ export async function runRecoverySession({
     slot.pid = null;
     slot.startedAt = new Date(now).toISOString();
     slot.endedAt = null;
+    slot.globalWait = null;
     slot.lastError = null;
     slot.launchCount += 1;
     slot.restartCount = Math.max(0, slot.launchCount - 1);
@@ -489,6 +494,7 @@ export async function runRecoverySession({
       const { slot, result } = outcome;
       slot.pid = null;
       slot.endedAt = new Date().toISOString();
+      slot.globalWait = null;
       if (result.sessionId) slot.sessionId = result.sessionId;
       if (result.sessionFile) slot.sessionFile = result.sessionFile;
 

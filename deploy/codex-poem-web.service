@@ -15,6 +15,8 @@ Environment=PANEL_USERNAME=admin
 Environment=PANEL_TLS_CERT=/root/codex-poem-web/certs/server.crt
 Environment=PANEL_TLS_KEY=/root/codex-poem-web/certs/server.key
 Environment=PANEL_AUTH_FILE=/root/codex-poem-web/data/auth.json
+Environment=CODEX_ACCOUNTS_ROOT=/root/.local/share/codex-wake/accounts
+Environment=CODEX_WAKE_CODEX_BIN=/opt/codex-wake/cli/0.145.0/codex
 ExecStart=/usr/bin/node /root/codex-poem-web/server.mjs
 Restart=on-failure
 RestartSec=5
@@ -31,6 +33,7 @@ ProtectKernelModules=true
 ProtectKernelTunables=true
 ProtectSystem=full
 ReadWritePaths=/etc/systemd/system/multi-user.target.wants
+ReadWritePaths=/root/.local/share/codex-wake
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 RestrictRealtime=true
 SystemCallArchitectures=native

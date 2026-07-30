@@ -1,10 +1,13 @@
 # 配置参考
 
+> 当前版本以多账户池为主。本文的调度、恢复和内容参数仍然有效，并由所有账户共享；API 地址、模型、密钥、Codex 会话、状态、历史和日志按账户隔离。文中直接操作 `codex-poem.service` 或 `/root/.codex` 的命令仅适用于尚未导入任何账户的旧调度兼容模式。多账户关系见 [MULTI_ACCOUNT.md](MULTI_ACCOUNT.md)，安装与升级见 [OPERATIONS.md](OPERATIONS.md)。
+
 Codex Wake 有三类配置：
 
 1. 调度器配置：`/root/codex-poem.env`。
 2. 任务列表：`/root/codex_task_types.txt`。
-3. Web 面板环境：`deploy/codex-poem-web.service`。
+3. API 账户与全局资源上限：面板“API 账户”和 `/root/.local/share/codex-wake/accounts/settings.json`。
+4. Web 面板环境：`deploy/codex-poem-web.service`。
 
 默认部署路径与 systemd 单元是配套的。修改路径前，先理解本文最后的“路径一致性”部分。
 

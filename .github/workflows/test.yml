@@ -25,10 +25,9 @@ jobs:
         run: npm test
 
       - name: Check shell syntax
-        run: bash -n bin/codex_poem_daemon.sh
+        run: bash -n bin/*.sh
 
       - name: Check JavaScript syntax
         run: |
           node --check server.mjs
-          node --check bin/codex_recovery_pool.mjs
-          node --check bin/codex_tui_runner.mjs
+          for file in bin/*.mjs lib/*.mjs test/*.mjs public/app.js; do node --check "$file"; done

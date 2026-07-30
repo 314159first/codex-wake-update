@@ -1,0 +1,35 @@
+[Unit]
+Description=Codex Wake isolated API account %i
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=3
+ConditionPathExists=/root/.local/share/codex-wake/accounts/%i/account.json
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/root
+Environment=HOME=/root
+Environment=LANG=C.UTF-8
+Environment=LC_ALL=C.UTF-8
+Environment=CODEX_ACCOUNTS_ROOT=/root/.local/share/codex-wake/accounts
+Environment=CODEX_SHARED_CONFIG_FILE=/root/codex-poem.env
+Environment=CODEX_SHARED_TASK_FILE=/root/codex_task_types.txt
+Environment=CODEX_WAKE_CODEX_BIN=/opt/codex-wake/cli/0.145.0/codex
+Environment=CODEX_WAKE_HISTORY_STORE_HELPER=/root/codex-wake-runtime/bin/codex_history_store.mjs
+Environment=CODEX_WAKE_FILE_LOGGING=1
+ExecStartPre=/root/codex_wake_account.sh %i --check-config
+ExecStart=/root/codex_wake_account.sh %i
+ExecStopPost=/root/codex_wake_account_poststop.sh %i
+Restart=on-failure
+RestartPreventExitStatus=77 78 79
+RestartSec=30
+KillMode=control-group
+TimeoutStopSec=20
+UMask=0077
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

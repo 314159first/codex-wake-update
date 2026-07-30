@@ -1,363 +1,268 @@
 # Codex Wake 定时任务控制台
 
-Codex Wake 是一个面向 Linux 服务器的定时内容生成器。它按照每日时间段随机选择任务，通过真实的 Codex CLI 交互式 TUI 生成一条内容，并提供 HTTPS 管理面板来维护计划、恢复策略、任务列表、服务状态和历史记录。
+一个运行在 Linux 服务器上的 Codex 定时内容生成器，以及用于管理它的 HTTPS Web 控制台。
 
-本项目不调用 `codex exec`，也不通过修改请求头模拟客户端。后台使用 `tmux` 创建真实终端，启动 `codex` TUI，并从 Codex 自己的会话记录中取得结果。并发恢复时，每个槽位会保留自己的任务和会话 UUID，失败后使用 `codex resume` 继续该会话。
+## 功能
 
-## 主要功能
-
-- 配置 1 至 8 个每日运行时间段，支持每个时间段的随机启动延迟。
-- 成功后在最短和最长间隔之间随机等待。
-- 提供串行重试模式，以及先单进程探测、失败后扩展固定槽位的并发恢复模式。
-- 并发槽位保留任务、会话 UUID、启动次数和重启次数；达到批次限制后继续同一批槽位。
-- 限制单次调用时长、单批启动总数、单批持续时间、进程错峰和每分钟启动总数。
-- 按网络、超时、5xx、无效内容、重复内容和未知错误分别选择补位、暂停或停止。
-- 对 401/403 认证失败、本机执行错误和中转站拒绝 `codex-tui` 实施强制停止。
-- 第一个通过格式与去重检查的结果获胜，其余进程随即终止。
-- 成功写入后，仅清理本轮调度器创建并完成校验的 Codex 会话。
-- HTTPS 管理面板支持启动、停止、重启、开机自启、配置编辑、任务维护、历史与日志查看。
-- 通过 SSE 实时刷新状态，完整展示槽位、任务、UUID、PID、运行时间和最近错误。
-- 自带 500 个任务类型示例。
-- 登录限流、scrypt 密码哈希、CSRF 防护、安全 Cookie 和基础浏览器安全响应头。
-
-## 调度流程
-
-```mermaid
-flowchart TD
-    A[进入允许时间段] --> B[启动 1 个真实 Codex TUI]
-    B -->|有效结果| C[写入内容与历史]
-    C --> D[按成功间隔随机等待]
-    D --> A
-    B -->|可恢复错误| E[锁存恢复模式]
-    E --> F[补齐固定并发槽位]
-    F --> G[每个槽位绑定任务与会话]
-    G -->|失败或超时| H[同一槽位使用 codex resume]
-    H --> G
-    G -->|任一有效结果| C
-    G -->|达到批次限制| I[随机暂停]
-    I --> G
-    B -->|认证或本机错误| J[停止服务并等待人工处理]
-```
-
-恢复状态会持久化。时间窗结束、服务重启或单批暂停后，已经锁存的恢复批次不会重新进行单进程探测，也不会重新抽取任务。只有成功提交一条内容后，下一次正常任务才重新从一个进程开始。
+- 在多个每日时间段内随机执行内容生成任务
+- 配置正常间隔、失败退避、启动抖动和单次超时
+- 在网页中按 API 账户独立启动、停止、重启调度并设置开机自启
+- 在网页中编辑运行时间段、任务类型和生成参数
+- 在概览中汇总账户总数、运行/异常账户、活动 TUI、最近成功和最早下一动作
+- 按账户或全局查看生成历史和日志，并支持编辑、回收站、下载和清理
+- 账号密码登录、CSRF 防护、登录限流和安全 Cookie
+- 遇到 Codex 认证失败时停止盲目重试
+- 通过真实 PTY 运行 `codex` 交互式 TUI，并在失败后恢复固定会话槽位
+- 通过 SSE 实时展示完整槽位、会话 UUID、PID、重启次数和运行时长
+- 在面板中添加多个 OpenAI Responses API 兼容账户，并分别启停、测试、换钥和查看状态
+- 每个 API 账户使用独立 `CODEX_HOME`、认证文件、会话、恢复状态、历史和输出目录
+- 调度器使用固定版本 Codex CLI，人工交互使用的 `/root/.codex` 与 `/usr/local/bin/codex` 不会被修改
+- 所有 API 账户共同遵守可配置的全局活动 TUI 与每分钟启动硬上限
 
 ## 环境要求
 
-- Linux，当前部署模板面向 Ubuntu 22.04/24.04 和 systemd。
-- root 权限。Web 面板需要管理 `codex-poem.service`，默认监听 443 端口。
-- Bash、GNU coreutils、`flock`、`sed`、`awk` 和 `systemd`。
-- Node.js 20 或更高版本。
-- Codex CLI，且必须使用运行 systemd 服务的同一用户完成登录。
-- `/usr/bin/tmux`，用于提供真实 PTY。
-- OpenSSL，用于生成测试证书或处理正式证书。
+- 支持 systemd 的 Linux 服务器
+- Node.js 18 或更高版本
+- 已安装并完成登录的 Codex CLI
+- tmux（为后台 Codex TUI 提供真实终端）
+- OpenSSL（生成 HTTPS 证书）
+- root 权限（控制 systemd 服务和监听 443 端口）
 
-项目运行时没有第三方 npm 依赖。
+项目不依赖第三方 npm 包。
 
-建议服务器使用 `Asia/Shanghai` 时区，因为当前任务日期、今日统计与示例调度均按中国时区设计：
+## 项目结构
 
-```bash
-timedatectl set-timezone Asia/Shanghai
-timedatectl status
+```text
+bin/codex_poem_daemon.sh       定时任务守护脚本
+bin/codex_recovery_pool.mjs    并发恢复进程池
+bin/codex_tui_runner.mjs       真实 Codex TUI/PTY 会话适配器
+bin/codex_global_limiter.mjs   跨账户全局并发与启动速率限制器
+bin/codex_wake_account.sh      隔离账户运行包装器
+bin/codex_history_store.mjs    结构化历史写入适配器
+bin/install_runtime.sh         运行时脚本和 systemd 模板安装器
+bin/install_pinned_codex.sh    固定版本 Codex CLI 安装器
+config/*.example              调度配置和任务类型示例
+deploy/*.service              systemd 服务模板
+docs/                         多账户、运维、安全与回滚文档
+lib/                          Web 后端模块
+public/                       Web 页面资源
+test/                         Node.js 测试
+server.mjs                    HTTPS 服务入口
 ```
 
-## 快速部署
+## 部署
 
-部署模板使用以下固定位置：
-
-- 项目目录：`/root/codex-poem-web`
-- 守护配置：`/root/codex-poem.env`
-- 任务列表：`/root/codex_task_types.txt`
-- systemd 单元：`codex-poem.service` 和 `codex-poem-web.service`
-
-需要改变这些位置时，请同步修改 `deploy/` 中的两个 service 文件和配置中的高级路径。第一次部署建议先使用默认位置跑通。
-
-### 1. 安装系统依赖
-
-```bash
-apt-get update
-apt-get install -y tmux openssl util-linux coreutils
-
-node --version
-npm --version
-tmux -V
-```
-
-请通过系统包源或 Node.js 官方支持的安装方式安装 Node.js 20+。不要只看 `npm` 是否存在，必须确认 `node --version`。
-
-安装 Codex CLI：
-
-```bash
-npm install --global @openai/codex
-command -v codex
-codex --version
-```
-
-### 2. 登录 Codex CLI
-
-使用运行服务的用户登录。本部署默认是 root：
-
-```bash
-codex login
-codex login status
-```
-
-也可以按 Codex 官方方式从标准输入登录 API Key：
-
-```bash
-read -rsp 'OpenAI API key: ' OPENAI_API_KEY
-printf '%s' "$OPENAI_API_KEY" | codex login --with-api-key
-unset OPENAI_API_KEY
-codex login status
-```
-
-如果使用兼容中转服务，应先按照该服务支持的 Codex CLI 配置方式完成配置，再在终端中确认交互式 `codex` 可以成功运行。项目会继承该用户的 Codex 配置，但不会复制凭据、伪造客户端或把 TUI 改成 `codex exec`。中转服务必须允许真实的 `codex-tui` 客户端。
-
-Codex 官方认证说明：<https://learn.chatgpt.com/docs/auth>
-
-### 3. 拉取并检查项目
-
-克隆本仓库：
+以下命令以安装到 `/root/codex-poem-web` 为例：
 
 ```bash
 git clone https://github.com/314159first/codex-wake-update.git /root/codex-poem-web
 cd /root/codex-poem-web
-npm test
+
+bin/install_runtime.sh
+mkdir -p data certs
 ```
 
-### 4. 安装运行文件
+安装器会安装守护脚本、恢复辅助程序、历史存储模块、`storage.mjs` 依赖的 `validation.mjs`、systemd 模板和 logrotate 配置，但不会启动或重启任何服务。根据服务器环境调整 `/root/codex-poem.env`；其中 `CODEX_BIN` 仅供尚未迁移的旧单账户服务使用，隔离账户使用模板中的 `CODEX_WAKE_CODEX_BIN`。
+
+如果现有 `codex-poem-web.service` 使用了不同源码路径，执行 `CODEX_WAKE_INSTALL_WEB_SERVICE=0 bin/install_runtime.sh` 可保留本机 Web 单元，只更新账户运行时和账户模板。
+
+多账户服务不跟随系统中的 Codex 自动升级。先找到当前安装的原生 Codex 二进制，并固定到独立目录：
 
 ```bash
-cd /root/codex-poem-web
-
-install -m 0755 bin/codex_poem_daemon.sh /root/codex_poem_daemon.sh
-install -m 0755 bin/codex_recovery_pool.mjs /root/codex_recovery_pool.mjs
-install -m 0755 bin/codex_tui_runner.mjs /root/codex_tui_runner.mjs
-
-if [ ! -e /root/codex-poem.env ]; then
-  install -m 0600 config/codex-poem.env.example /root/codex-poem.env
-fi
-if [ ! -e /root/codex_task_types.txt ]; then
-  install -m 0644 config/codex_task_types.example.txt /root/codex_task_types.txt
-fi
-
-install -d -m 0700 /root/.local/state/codex-poem/tui
-install -d -m 0700 /root/codex-poem-web/data /root/codex-poem-web/certs
-install -m 0644 deploy/codex-poem.service /etc/systemd/system/codex-poem.service
-install -m 0644 deploy/codex-poem-web.service /etc/systemd/system/codex-poem-web.service
+CODEX_VERSION=0.145.0
+CODEX_NATIVE="$(find "$(npm root -g)/@openai/codex" -type f -path '*/vendor/*/bin/codex' -perm /111 | head -n 1)"
+bin/install_pinned_codex.sh "$CODEX_NATIVE" "$CODEX_VERSION"
 ```
 
-确认 `CODEX_BIN` 与 `NODE_BIN` 是绝对路径：
+安装器会核对版本、复制原生二进制、生成 SHA-256 文件，并安装到 `/opt/codex-wake/cli/0.145.0/`。人工会话继续使用 `/usr/local/bin/codex`；不要把它改成固定版本路径。
+
+生成自签名证书。把示例 IP 换成服务器公网 IP：
 
 ```bash
-command -v codex
-command -v node
-editor /root/codex-poem.env
-```
-
-如果 Node 不在 `/usr/bin/node`，还要修改 `deploy/codex-poem-web.service` 中的 `ExecStart`；`NODE_BIN` 只控制调度服务。
-
-首次部署建议先保持 `RECOVERY_ENABLED=0` 做串行验证，确认 Codex TUI 能成功生成后再从面板启用并发恢复。
-
-检查配置，但不启动任务：
-
-```bash
-CONFIG_FILE=/root/codex-poem.env /root/codex_poem_daemon.sh --check-config
-```
-
-### 5. 配置 HTTPS 证书
-
-以下自签名证书仅适合首次验证。把示例 IP 改成服务器地址：
-
-```bash
-PANEL_IP=203.0.113.10
+SERVER_IP=203.0.113.10
 openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 365 \
-  -keyout /root/codex-poem-web/certs/server.key \
-  -out /root/codex-poem-web/certs/server.crt \
-  -subj "/CN=${PANEL_IP}" \
-  -addext "subjectAltName=IP:${PANEL_IP}"
-chmod 0600 /root/codex-poem-web/certs/server.key
+  -keyout certs/server.key -out certs/server.crt \
+  -subj "/CN=${SERVER_IP}" -addext "subjectAltName=IP:${SERVER_IP}"
+chmod 0600 certs/server.key
 ```
 
-公网使用时应换成受信任的正式证书，并在 `deploy/codex-poem-web.service` 中调整 `PANEL_TLS_CERT` 与 `PANEL_TLS_KEY`。
-
-### 6. 创建面板管理员
-
-密码长度必须为 12 至 256 个字符。下面的输入不会直接出现在 shell 历史中：
+创建初始管理员账号，密码至少 12 位：
 
 ```bash
-cd /root/codex-poem-web
-read -rsp 'Panel password: ' PANEL_PASSWORD
-printf '\n'
 PANEL_AUTH_FILE=/root/codex-poem-web/data/auth.json \
 PANEL_USERNAME=admin \
-PANEL_INITIAL_PASSWORD="$PANEL_PASSWORD" \
+PANEL_INITIAL_PASSWORD='替换为强密码' \
 npm run create-auth
-unset PANEL_PASSWORD
-chmod 0600 /root/codex-poem-web/data/auth.json
 ```
 
-### 7. 启动服务
+安装并启动 Web 控制台：
 
 ```bash
 systemctl daemon-reload
 systemctl enable --now codex-poem-web.service
-systemctl status codex-poem-web.service --no-pager
 ```
 
-浏览器访问 `https://服务器地址/`。登录后可在面板中启动定时服务，也可以直接执行：
+浏览器访问 `https://<SERVER_IP>/`。登录后打开“API 账户”，填写账户名称、Responses API 地址、模型和 API Key。创建过程会执行目标固定版本 CLI 的真实 `codex login --with-api-key`，密钥经 stdin 传入；新账户默认停用，建议先点“真实测试”，成功后再启用。
+
+### 导入服务器原账号
+
+如果服务器在安装本项目之前已经使用 `/root/.codex/config.toml` 和 `/root/.codex/auth.json` 运行旧的 `codex-poem.service`，面板会显示“导入服务器原账号”：
+
+1. 后端只复制原配置和认证到新的 UUID 账户，不移动、不覆盖 `/root/.codex`。
+2. 在隔离 `CODEX_HOME` 中执行一次真实 Codex TUI 测试。
+3. 测试成功后才停止并取消旧服务自启，同时启用新账户服务。
+4. 复制、测试或启用任一步失败时，删除未完成账户并恢复旧服务原状态。
+
+导入后，原账号会和面板添加的其他账号并列显示，可单独启停、自启、重启、测试、换钥以及查看历史和日志。当前交互式 Codex 会话继续使用 `/root/.codex`，不会被调度账户接管。
+
+旧服务只用于账户池为空时的迁移兼容。完成导入后，不要再手动启用 `codex-poem.service`。
+
+## 多 API 账户
+
+多账户功能的默认模式是“独立唤醒”：每个启用的账户都运行自己的定时服务，并且必须各自成功一次。时间段、任务类型和恢复参数由现有计划页面统一管理；认证、Codex 会话、固定恢复槽位、历史、输出和错误熔断完全隔离。
+
+```text
+/root/.local/share/codex-wake/
+|-- accounts/
+|   |-- settings.json
+|   |-- global-limiter.json
+|   `-- <UUID>/
+|       |-- account.json
+|       |-- codex-home/
+|       |   |-- config.toml
+|       |   |-- auth.json
+|       |   `-- sessions/
+|       |-- recovery.json
+|       |-- status.json
+|       |-- history/
+|       |-- history.tsv
+|       |-- logs/
+|       |-- output/
+|       `-- tui/
+`-- archive/
+```
+
+- `account.json` 只保存端点、模型、状态和不可逆密钥指纹，不保存明文 API Key。
+- 明文密钥只存在于该账户 Codex CLI 管理的 `auth.json`，目录权限为 `0700`，文件权限为 `0600`。
+- 编辑端点、模型或更换密钥时，仅停止该账户并清理它自己的恢复会话，完成后恢复原运行状态。
+- 归档账户会先停止并取消自启，再把完整目录移动到 `archive/`，不会直接删除。
+- 401/403 和中转站拒绝 `codex-tui` 时，仅该账户停止并取消自启；其他账户继续运行。
+- OpenAI 兼容端点必须支持 Responses API。只支持 Chat Completions 的端点需要先部署 Responses API 适配层。
+
+“计划参数”和“任务类型”是账户池共享配置。保存计划时，后端会记录当前运行的账户，先校验配置，再逐个重启这些账户；停用或手动停止的账户不会被启动。如果任一重启失败，系统会恢复旧配置，并尝试把保存前正在运行的全部账户重新拉起。账户的 API 地址、模型、密钥、自启、服务状态、会话、历史、日志和错误熔断仍保持隔离。
+
+全局资源上限覆盖所有隔离账户，包括面板发起的真实测试：
+
+| 设置 | 含义 |
+| --- | --- |
+| 最多活动 TUI | 同一时刻实际运行的 `codex-tui` 总数 |
+| 每分钟最大启动总数 | 最近 60 秒内所有账户实际启动的 TUI 总数，成功、失败和测试均计数 |
+
+达到上限的槽位会保留原任务和会话并等待，不会通过创建额外进程绕过限制。
+
+完整设计、目录权限、接口行为和故障隔离见 [多账户说明](docs/MULTI_ACCOUNT.md)。安装、升级与回滚步骤见 [运维手册](docs/OPERATIONS.md)。更多背景可查阅 [配置参考](docs/CONFIGURATION.md)、[部署指南](docs/DEPLOYMENT.md)、[故障排查](docs/TROUBLESHOOTING.md) 和 [安全说明](SECURITY.md)；后三份保留了旧调度兼容内容，均已在开头标明适用范围。
+
+## 配置
+
+`ALLOWED_WINDOWS` 使用逗号分隔的 `HH:MM-HH:MM` 时间段。时间段必须按顺序排列且不能重叠。例如：
+
+```text
+ALLOWED_WINDOWS=08:30-12:00,14:00-18:00,19:00-23:00
+```
+
+任务文件每行格式为：
+
+```text
+任务编号|任务名称|生成提示
+```
+
+可以先检查配置而不启动任务：
 
 ```bash
-systemctl enable --now codex-poem.service
-systemctl status codex-poem.service --no-pager
+CONFIG_FILE=/root/codex-poem.env /root/codex_poem_daemon.sh --check-config
 ```
 
-### 8. 首次验收
+主要调度参数：
+
+| 参数 | 说明 |
+| --- | --- |
+| `ALLOWED_WINDOWS` | 每日允许生成内容的时间段 |
+| `MIN_WAIT_SECONDS` | 两次成功任务之间的最短随机间隔 |
+| `MAX_WAIT_SECONDS` | 两次成功任务之间的最长随机间隔 |
+| `START_JITTER_MAX_SECONDS` | 每个时间段开始后的随机延迟上限 |
+| `ERROR_WAIT_SECONDS` | 失败后的基础等待时间，连续失败时指数退避 |
+| `MAX_GENERATION_ATTEMPTS` | 单轮任务的最大生成次数 |
+| `CODEX_TIMEOUT_SECONDS` | 单次 Codex 调用超时 |
+| `RECENT_DEDUP_COUNT` | 去重时检查的最近历史条数 |
+| `MAX_OUTPUT_CHARS` | 单条内容的最大字符数 |
+
+并发恢复默认关闭。启用后，新一轮生成先在隔离的 tmux PTY 中运行一个交互式 `codex` TUI；不会调用 `codex exec`，也不会伪造客户端标识。每个权限为 0700 的槽位工作目录通过一次性 Codex profile 标记为 trusted，TUI 结束后立即删除该 profile，项目不会改写用户的全局 Codex 信任配置。发生可恢复错误后，调度器锁存恢复模式并补齐固定槽位。每个槽位绑定一个任务和一个 Codex 会话 UUID，后续失败或超时通过 `codex resume` 重启同一会话，不会重新抽取任务。服务重启或时间窗切换后仍直接恢复这批并发槽位，只有成功提交内容后，下一轮才重新从单进程开始。
+
+第一个通过格式与去重检查的结果胜出，其余 TUI 进程会被终止。结果写入历史后，调度器只按本轮记录的 UUID 删除自己创建的会话。单批达到启动数或时长限制后，会在配置区间内随机暂停，再继续同一批槽位、任务和会话；恢复模式不使用串行模式的指数退避。
+
+| 参数 | 说明 |
+| --- | --- |
+| `RECOVERY_ENABLED` | 是否启用单进程探测与并发恢复（`0`/`1`） |
+| `RECOVERY_CONCURRENCY` | 恢复期间最多同时运行的 Codex 进程数 |
+| `RECOVERY_MAX_LAUNCHES` | 单批最多启动的 TUI 进程总数，成功、失败和超时都计数 |
+| `RECOVERY_MAX_SECONDS` | 单批恢复的最长秒数 |
+| `RECOVERY_PAUSE_MIN_SECONDS` / `RECOVERY_PAUSE_MAX_SECONDS` | 达到恢复限制后的随机暂停范围 |
+| `WORKER_STAGGER_MIN_SECONDS` / `WORKER_STAGGER_MAX_SECONDS` | 相邻进程启动的随机错峰范围 |
+| `MAX_WORKER_STARTS_PER_MINUTE` | 每分钟允许启动的最大进程数 |
+| `RECOVERY_TASK_MODE` | `distinct` 为并发任务互不相同，`same` 为使用同一任务 |
+| `*_ERROR_ACTION` | 对应错误使用 `refill`、`pause` 或 `stop` |
+| `RECOVERY_STATE_FILE` | 固定槽位、任务、会话 UUID 和锁存状态的持久化文件 |
+| `TUI_RUNNER` | 串行与并发模式共用的真实 Codex TUI 适配器 |
+| `CODEX_TUI_WORK_DIR` | 调度器创建的隔离 TUI 工作目录 |
+| `CODEX_SESSIONS_DIR` | Codex CLI 会话日志目录 |
+| `RATE_LIMIT_PAUSE_MIN_SECONDS` / `RATE_LIMIT_PAUSE_MAX_SECONDS` | 429 限流的强制暂停范围 |
+
+网络、超时、5xx、无效内容、重复内容和未知错误可在面板中分别选择“补位”“暂停”或“停止”。429 固定为限流暂停；认证失败、本机错误以及中转站返回 `This channel does not allow the current client` 时固定停止，避免持续消耗账号。
+
+Web 服务参数位于 `deploy/codex-poem-web.service`。默认监听 `0.0.0.0:443`，证书、私钥和登录文件分别位于项目的 `certs/` 与 `data/` 目录。修改端口或路径后执行：
 
 ```bash
-systemctl is-active codex-poem-web.service
-systemctl is-active codex-poem.service
-journalctl -u codex-poem-web.service -n 50 --no-pager
-journalctl -u codex-poem.service -n 100 --no-pager
+systemctl daemon-reload
+systemctl restart codex-poem-web.service
 ```
-
-验收时确认：
-
-1. 面板能通过 HTTPS 登录。
-2. “运行计划”能读取并保存 `/root/codex-poem.env`。
-3. “任务类型”显示 500 个示例任务。
-4. 定时服务状态为 `active`，或明确显示正在等待下一个时间窗。
-5. 到达时间窗后能看到真实 TUI 会话和输出文件。
-
-更完整的部署、升级和卸载步骤见 [部署指南](docs/DEPLOYMENT.md)。
-
-## 配置概览
-
-守护配置保存在 `/root/codex-poem.env`。面板会维护常用调度参数。当前面板保存时会把高级路径和 429 暂停范围写回项目默认值，因此推荐使用本文的固定部署布局；自定义布局前请阅读配置参考中的限制。
-
-| 配置组 | 关键参数 | 作用 |
-| --- | --- | --- |
-| 时间窗 | `ALLOWED_WINDOWS`、`START_JITTER_MAX_SECONDS` | 决定每天允许执行的时间和起始随机延迟 |
-| 成功节奏 | `MIN_WAIT_SECONDS`、`MAX_WAIT_SECONDS` | 成功后到下一条任务的随机间隔 |
-| 串行容错 | `MAX_GENERATION_ATTEMPTS`、`ERROR_WAIT_SECONDS` | 关闭并发恢复时的内部尝试次数和整轮指数等待 |
-| 调用限制 | `CODEX_TIMEOUT_SECONDS`、`MAX_OUTPUT_CHARS` | 单次 TUI 超时与输出长度 |
-| 内容检查 | `RECENT_DEDUP_COUNT` | 检查最近多少条历史，拒绝完全相同内容 |
-| 恢复规模 | `RECOVERY_CONCURRENCY`、`RECOVERY_MAX_LAUNCHES`、`RECOVERY_MAX_SECONDS` | 并发槽位和单批资源上限 |
-| 启动节奏 | `WORKER_STAGGER_*`、`MAX_WORKER_STARTS_PER_MINUTE` | 限制并发启动速度 |
-| 批次暂停 | `RECOVERY_PAUSE_*`、`RATE_LIMIT_PAUSE_*` | 普通批次或 429 限流后的随机等待 |
-| 任务分配 | `RECOVERY_TASK_MODE`、`AVOID_TODAY_SUCCESSFUL_TASKS` | 控制槽位是否使用不同任务，以及是否避开今日已成功类型 |
-| 错误策略 | `*_ERROR_ACTION` | 对各类可恢复错误执行补位、暂停或停止 |
-
-完整默认值、范围、联动规则和示例见 [配置参考](docs/CONFIGURATION.md)。
-
-## 两种运行模式
-
-### 串行模式
-
-`RECOVERY_ENABLED=0` 时，每轮随机选择一个任务，最多调用 `MAX_GENERATION_ATTEMPTS` 次。同一轮的尝试之间固定等待 5 秒。
-
-一整轮仍失败后，等待时间按 `ERROR_WAIT_SECONDS`、2 倍、4 倍、8 倍、16 倍、32 倍增长，最多 3600 秒。任意一次成功后立即清零。该指数等待仅属于串行模式。
-
-### 并发恢复模式
-
-`RECOVERY_ENABLED=1` 时，每个新任务先启动一个进程。可恢复失败发生后，恢复状态被锁存，并补齐至 `RECOVERY_CONCURRENCY` 个固定槽位。
-
-- `RECOVERY_MAX_LAUNCHES` 是当前单批所有启动次数之和，包含最初探测、成功、失败、超时和补位。
-- `MAX_WORKER_STARTS_PER_MINUTE` 统计最近 60 秒内的所有进程启动，不区分成功或失败。
-- 一个槽位失败后会重新启动该槽位，任务不变；存在会话 UUID 时通过 `codex resume` 继续。
-- 达到单批启动数或持续时间后，在 `RECOVERY_PAUSE_MIN_SECONDS` 至 `RECOVERY_PAUSE_MAX_SECONDS` 之间随机暂停，再继续原槽位。
-- 时间窗结束或服务重启后，锁存状态仍会恢复，不会再次做单进程探测。
-- 第一个有效结果提交成功后，才清理本轮状态，并让下一条任务重新从单进程开始。
-
-## 任务与输出
-
-任务文件每行格式如下：
-
-```text
-任务编号|任务名称|生成说明
-```
-
-空行和以 `#` 开头的行会忽略。编号必须是唯一正整数；名称和说明不能包含换行、Tab 或 `|`。`distinct` 恢复模式要求有效任务数不少于并发槽位数。
-
-默认按天写入：
-
-```text
-/root/codex-daily-YYYY-MM-DD.txt
-```
-
-输出示例：
-
-```text
-[2026-07-28 08:35:12] [宋词意境] 小楼一夜听疏雨，明朝深巷卖杏花。
-```
-
-历史文件 `/root/codex_task_history.tsv` 用于面板查询、今日任务选择和去重。不要手工改变字段顺序。
-
-## 面板功能
-
-- 总览：systemd 状态、当前阶段、下一动作、最近成功、恢复进度和完整槽位表。
-- 运行计划：时间窗、请求节奏、超时、恢复参数、任务分配和错误策略。
-- 任务类型：搜索、添加、编辑和删除任务，保存后下一轮生效。
-- 生成历史：按日期、任务编号、名称或内容查询。
-- 运行日志：查看 `codex-poem.service` 的 journal 日志。
-- 账号设置：修改面板密码，修改后所有内存会话失效。
-
-保存运行计划时，面板先用临时文件执行守护配置检查。检查通过后才替换正式配置；若服务原本在运行，会自动重启。应用失败时会尝试恢复上一份配置。
 
 ## 常用命令
 
 ```bash
-systemctl status codex-poem-web.service --no-pager
-systemctl status codex-poem.service --no-pager
+# 查看状态
+systemctl status codex-poem-web.service
+systemctl list-units 'codex-wake-account@*.service'
+systemctl list-unit-files 'codex-wake-account@*.service'
 
-systemctl start codex-poem.service
-systemctl stop codex-poem.service
-systemctl restart codex-poem.service
+# 单个账户的启停与自启（UUID 可从面板复制）
+systemctl start codex-wake-account@<UUID>.service
+systemctl stop codex-wake-account@<UUID>.service
+systemctl restart codex-wake-account@<UUID>.service
+systemctl enable --now codex-wake-account@<UUID>.service
+systemctl disable --now codex-wake-account@<UUID>.service
 
-journalctl -u codex-poem-web.service -f
-journalctl -u codex-poem.service -f
-
-CONFIG_FILE=/root/codex-poem.env /root/codex_poem_daemon.sh --check-config
-CONFIG_FILE=/root/codex-poem.env /root/codex_poem_daemon.sh --self-test-backoff
+# 查看日志
+journalctl -u codex-poem-web.service -n 100 --no-pager
+journalctl -u 'codex-wake-account@<UUID>.service' -n 100 --no-pager
 ```
+
+更新代码后，重新复制守护脚本和服务文件，再重启对应服务：
+
+```bash
+cd /root/codex-poem-web
+git pull --ff-only
+bin/install_runtime.sh
+systemctl restart codex-poem-web.service
+```
+
+`install_runtime.sh` 不会重启账户实例。确认面板和测试正常后，再在低风险时间逐个重启正在运行的账户。
 
 ## 测试
 
 ```bash
 npm test
-bash -n bin/codex_poem_daemon.sh
-node --check server.mjs
-node --check bin/codex_recovery_pool.mjs
-node --check bin/codex_tui_runner.mjs
 ```
 
-自动化测试不会向 Codex 或中转服务发送真实请求。真实调用应在完成登录后，通过受控时间窗进行一次人工验收。
+## 安全说明
 
-## 安全提示
-
-- 不要提交 `data/`、`certs/`、`.env`、`*.tsv`、Codex 会话或 `~/.codex`。
-- 面板以 root 运行并能控制 systemd，不应直接暴露给不可信网络。
-- 自签名证书只适合测试；公网环境使用受信任证书、防火墙和访问来源限制。
-- Codex 调用可能产生订阅额度或 API 费用，应设置合理的并发、启动速率和超时。
-- 使用中转服务前自行评估其凭据、日志、稳定性和数据处理政策。
-
-详见 [安全说明](SECURITY.md) 和 [故障排查](docs/TROUBLESHOOTING.md)。
-
-## 项目结构
-
-```text
-.
-|-- bin/
-|   |-- codex_poem_daemon.sh       # 时间窗与主调度循环
-|   |-- codex_recovery_pool.mjs    # 固定槽位并发恢复
-|   `-- codex_tui_runner.mjs       # tmux、真实 TUI 和会话管理
-|-- config/
-|   |-- codex-poem.env.example     # 完整配置示例
-|   `-- codex_task_types.example.txt
-|-- deploy/                         # systemd 单元模板
-|-- docs/                           # 部署、配置和排障文档
-|-- lib/                            # Web 后端模块
-|-- public/                         # 无构建步骤的前端资源
-|-- test/                           # Node.js 测试
-|-- server.mjs                      # HTTPS 面板入口
-`-- package.json
-```
+仓库不会跟踪 `certs/`、`data/`、`artifacts/`、运行日志、历史记录和本机 `.env` 文件。多账户目录位于仓库外部。不要强制提交 TLS 私钥、面板登录凭据、任何账户的 `auth.json` 或 API Key。公网部署时建议同时通过云安全组限制 443 和 SSH 的访问来源。
