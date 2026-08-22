@@ -36,6 +36,7 @@ fi
 
 install -d -m 0755 "$cli_root"
 stage="$(mktemp -d "$cli_root/.${version}.XXXXXX")"
+chmod 0755 "$stage"
 cleanup() {
   rm -rf -- "$stage"
 }

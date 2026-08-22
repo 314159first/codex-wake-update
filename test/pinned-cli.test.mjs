@@ -44,6 +44,7 @@ test('pinned CLI installer preserves the complete native bundle and refuses repl
   assert.match(installed.stdout, /codex-cli 0\.149\.0/u);
 
   const target = path.join(cliRoot, '0.149.0');
+  assert.equal((await fs.stat(target)).mode & 0o777, 0o755);
   const wrapper = await run(path.join(target, 'codex'), ['--version'], env);
   assert.equal(wrapper.code, 0, wrapper.stderr);
   assert.equal(wrapper.stdout.trim(), 'codex-cli 0.149.0');
