@@ -25,7 +25,7 @@ async function createStore(root) {
   const store = new AccountStore({
     root,
     codexBin: '/bin/true',
-    versionProvider: async () => '0.145.0-test',
+    versionProvider: async () => '0.149.0-test',
     loginRunner: async ({ codexHome, apiKey }) => {
       await fs.mkdir(codexHome, { recursive: true });
       await fs.writeFile(path.join(codexHome, 'auth.json'), `${JSON.stringify({ OPENAI_API_KEY: apiKey })}\n`, { mode: 0o600 });

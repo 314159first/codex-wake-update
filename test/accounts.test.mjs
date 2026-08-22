@@ -18,7 +18,7 @@ async function createStore(t) {
     root: path.join(root, 'accounts'),
     codexBin: '/bin/true',
     randomUUID: () => IDS[idIndex++],
-    versionProvider: async () => '0.145.0-test',
+    versionProvider: async () => '0.149.0-test',
     loginRunner: async ({ codexHome, apiKey }) => {
       await fs.mkdir(codexHome, { recursive: true });
       await fs.writeFile(path.join(codexHome, 'auth.json'), `${JSON.stringify({ OPENAI_API_KEY: apiKey })}\n`, { mode: 0o600 });
@@ -88,6 +88,34 @@ test('account removal is recoverable because it archives the complete account di
   await assert.rejects(store.get(account.id), { apiCode: 'ACCOUNT_NOT_FOUND' });
   assert.match(result.archivedAt, new RegExp(account.id, 'u'));
   await fs.access(path.join(result.archivedAt, 'codex-home', 'auth.json'));
+});
+
+test('successful real TUI test records the currently pinned CLI version', async (t) => {
+  const store = await createStore(t);
+  const account = await store.create({ name: 'Upgrade', baseUrl: 'https://upgrade.example/v1', model: 'gpt-test', apiKey: 'upgrade-key' });
+  const paths = store.paths(account.id);
+  const metadata = JSON.parse(await fs.readFile(paths.metadata, 'utf8'));
+  metadata.cliVersion = '0.148.0';
+  await fs.writeFile(paths.metadata, `${JSON.stringify(metadata, null, 2)}\n`);
+
+  const fakeNode = path.join(path.dirname(store.root), 'fake-node.sh');
+  await fs.writeFile(fakeNode, '#!/bin/sh\ncat >/dev/null\nprintf "OK\\n"\n', { mode: 0o755 });
+  const result = await store.testConnection(account.id, { nodeBin: fakeNode, tuiRunner: '/ignored', timeoutSeconds: 1 });
+  assert.deepEqual(result, { ok: true, client: 'codex-tui', cliVersion: '0.149.0-test' });
+  assert.equal((await store.get(account.id)).cliVersion, '0.149.0-test');
+});
+
+test('account metadata versions can be synchronized after a pinned CLI upgrade', async (t) => {
+  const store = await createStore(t);
+  const account = await store.create({ name: 'Startup sync', baseUrl: 'https://sync.example/v1', model: 'gpt-test', apiKey: 'sync-key' });
+  const paths = store.paths(account.id);
+  const metadata = JSON.parse(await fs.readFile(paths.metadata, 'utf8'));
+  metadata.cliVersion = '0.148.0';
+  await fs.writeFile(paths.metadata, `${JSON.stringify(metadata, null, 2)}\n`);
+
+  assert.deepEqual(await store.syncCliVersions(), { available: true, version: '0.149.0-test', updated: 1 });
+  assert.equal((await store.get(account.id)).cliVersion, '0.149.0-test');
+  assert.deepEqual(await store.syncCliVersions(), { available: true, version: '0.149.0-test', updated: 0 });
 });
 
 test('legacy interactive identity is copied into an isolated account without changing the source files', async (t) => {

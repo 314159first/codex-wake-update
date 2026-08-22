@@ -863,7 +863,7 @@
       ['调度状态', phase.label, account.enabled ? '已启用开机调度' : '未启用开机调度'],
       ['活动 TUI', `${Number(recovery?.activeWorkers || 0)} 个`, recovery ? `本批已启动 ${Number(recovery.launched || 0)} 个` : '当前无恢复批次'],
       ['今日成功', `${Number(account.todayCount || 0)} 条`, formatDateTime(account.runtime.lastSuccessAt, '暂无成功记录')],
-      ['固定 CLI', `v${account.cliVersion || state.accountCli?.version || '未知'}`, account.model]
+      ['固定 CLI', `v${state.accountCli?.version || account.cliVersion || '未知'}`, account.model]
     ];
     const metricsRoot = $('#detail-account-metrics');
     metricsRoot.replaceChildren();

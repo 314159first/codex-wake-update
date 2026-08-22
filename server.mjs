@@ -25,7 +25,7 @@ const OPTIONS = {
     statusFile: process.env.CODEX_STATUS_FILE || '/run/codex-poem/status.json',
     authFile: process.env.PANEL_AUTH_FILE || process.env.CODEX_WEB_AUTH_FILE || path.join(ROOT, 'auth.json'),
     accountsRoot: process.env.CODEX_ACCOUNTS_ROOT || '/root/.local/share/codex-wake/accounts',
-    pinnedCodexBin: process.env.CODEX_WAKE_CODEX_BIN || '/opt/codex-wake/cli/0.145.0/codex',
+    pinnedCodexBin: process.env.CODEX_WAKE_CODEX_BIN || '/opt/codex-wake/cli/0.149.0/codex',
     legacyConfigFile: process.env.LEGACY_CODEX_CONFIG || '/root/.codex/config.toml',
     legacyAuthFile: process.env.LEGACY_CODEX_AUTH || '/root/.codex/auth.json',
     legacyOutputDir: process.env.LEGACY_CODEX_OUTPUT_DIR || '/root'
@@ -63,7 +63,10 @@ export function createHandler(options = {}) {
   cfg.configSystem = options.configSystem || { check: daemonCheck, reload: daemonReload };
   cfg.accountLogs = options.accountLogs || new AccountLogStore({ accountStore: cfg.accountStore });
   let initialized = false;
-  const ready = Promise.all([auth.init(), cfg.accountStore.init()]);
+  const ready = Promise.all([
+    auth.init(),
+    cfg.accountStore.init().then(() => cfg.accountStore.syncCliVersions?.())
+  ]);
   async function handle(req, res) {
     res.setHeader('X-Request-Id', crypto.randomBytes(8).toString('hex'));
     const url = new URL(req.url, 'https://codex-poem.local');

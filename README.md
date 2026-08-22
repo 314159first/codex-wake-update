@@ -69,12 +69,12 @@ mkdir -p data certs
 多账户服务不跟随系统中的 Codex 自动升级。先找到当前安装的原生 Codex 二进制，并固定到独立目录：
 
 ```bash
-CODEX_VERSION=0.145.0
-CODEX_NATIVE="$(find "$(npm root -g)/@openai/codex" -type f -path '*/vendor/*/bin/codex' -perm /111 | head -n 1)"
+CODEX_VERSION=0.149.0
+CODEX_NATIVE="$(find -L /opt/codex-cli/current/node_modules "$(npm root -g)" -type f -path '*/vendor/*/bin/codex' -perm /111 2>/dev/null | head -n 1)"
 bin/install_pinned_codex.sh "$CODEX_NATIVE" "$CODEX_VERSION"
 ```
 
-安装器会核对版本、复制原生二进制、生成 SHA-256 文件，并安装到 `/opt/codex-wake/cli/0.145.0/`。人工会话继续使用 `/usr/local/bin/codex`；不要把它改成固定版本路径。
+安装器会核对版本，并把 native 二进制所在的平台 runtime bundle（包括 `codex-code-mode-host`、内置 `rg` 和沙箱资源）按原相对布局复制到 `/opt/codex-wake/cli/0.149.0/`，再为全部运行时文件生成 SHA-256 清单。它不会覆盖已存在的同版本目录。Web 服务启动时会把现有账户的版本标记校准为当前固定 CLI；账户“真实测试”成功时也会再次校准。人工会话继续使用 `/usr/local/bin/codex`；不要把它改成固定版本路径。Codex CLI 的官方安装与更新方式见 [OpenAI Codex CLI 文档](https://developers.openai.com/codex/cli)。
 
 生成自签名证书。把示例 IP 换成服务器公网 IP：
 

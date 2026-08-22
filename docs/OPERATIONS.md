@@ -18,10 +18,11 @@ bin/install_runtime.sh
 固定 CLI：
 
 ```bash
-CODEX_VERSION=0.145.0
-CODEX_NATIVE="$(find "$(npm root -g)/@openai/codex" -type f -path '*/vendor/*/bin/codex' -perm /111 | head -n 1)"
+CODEX_VERSION=0.149.0
+CODEX_NATIVE="$(find -L /opt/codex-cli/current/node_modules "$(npm root -g)" -type f -path '*/vendor/*/bin/codex' -perm /111 2>/dev/null | head -n 1)"
 bin/install_pinned_codex.sh "$CODEX_NATIVE" "$CODEX_VERSION"
 /opt/codex-wake/cli/$CODEX_VERSION/codex --version
+(cd /opt/codex-wake/cli/$CODEX_VERSION && sha256sum -c SHA256SUMS)
 ```
 
 完成主 README 中的 TLS、面板密码和调度配置后：
@@ -71,7 +72,7 @@ chmod -R go-rwx "$BACKUP_DIR"
 不要覆盖旧目录，也不要自动跟随 `/usr/local/bin/codex` 更新。
 
 ```bash
-NEW_VERSION=0.146.0
+NEW_VERSION=0.150.0
 NEW_NATIVE=/path/to/new/native/codex
 bin/install_pinned_codex.sh "$NEW_NATIVE" "$NEW_VERSION"
 ```
@@ -80,7 +81,10 @@ bin/install_pinned_codex.sh "$NEW_NATIVE" "$NEW_VERSION"
 
 ```bash
 /opt/codex-wake/cli/$NEW_VERSION/codex --version
+(cd /opt/codex-wake/cli/$NEW_VERSION && sha256sum -c SHA256SUMS)
 ```
+
+`NEW_NATIVE` 必须指向官方安装包平台 bundle 中的 `.../vendor/<target>/bin/codex`。安装器会复制完整 bundle，而不是只复制主二进制；这样升级后 `codex-code-mode-host`、内置 `rg` 和沙箱资源仍能按 Codex 预期的相对路径加载。
 
 然后使用一个停用的测试账户完成：
 
@@ -92,6 +96,8 @@ bin/install_pinned_codex.sh "$NEW_NATIVE" "$NEW_VERSION"
 6. 使用 `codex delete --force` 删除测试会话。
 
 验证通过后，把 `deploy/codex-wake-account@.service` 中的 `CODEX_WAKE_CODEX_BIN` 改为新路径，执行 `systemctl daemon-reload`，再逐个重启账户。保留旧版本目录至少一个发布周期。
+
+Web 服务使用新固定路径启动后，会把所有现有账户 `account.json` 中的 `cliVersion` 校准为实际固定版本，保证面板与后续结构化历史不再沿用旧版本标记。固定 CLI 不可用时跳过校准，面板仍可启动并显示诊断状态。
 
 ## 回滚
 

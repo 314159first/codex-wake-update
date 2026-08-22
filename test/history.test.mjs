@@ -10,7 +10,7 @@ test('structured account history migrates TSV and keeps edits, trash, output, an
   t.after(() => fs.rm(accountRoot, { recursive: true, force: true }));
   const account = {
     id: '11111111-1111-4111-8111-111111111111', name: '账户 A', keyFingerprint: 'abcdef123456',
-    baseUrl: 'https://relay.example', model: 'gpt-test', cliVersion: '0.145.0'
+    baseUrl: 'https://relay.example', model: 'gpt-test', cliVersion: '0.149.0'
   };
   await fs.writeFile(path.join(accountRoot, 'history.tsv'), '1785343302\t2026-07-30\t297\tDNS 知识\t递归查询示例\n');
   const store = new AccountHistoryStore({
@@ -49,7 +49,7 @@ test('batch deletion validates every id before writing and expired trash is purg
   t.after(() => fs.rm(accountRoot, { recursive: true, force: true }));
   const account = {
     id: '33333333-3333-4333-8333-333333333333', name: '账户 B', keyFingerprint: '123456abcdef',
-    baseUrl: 'https://relay.example', model: 'gpt-test', cliVersion: '0.145.0'
+    baseUrl: 'https://relay.example', model: 'gpt-test', cliVersion: '0.149.0'
   };
   let now = new Date('2026-06-01T00:00:00.000Z');
   let sequence = 0;

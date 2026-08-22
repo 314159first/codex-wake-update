@@ -31,7 +31,7 @@ test('minimal installed runtime can append structured account history', async (t
   ]);
   const account = {
     id: '11111111-1111-4111-8111-111111111111', name: 'Runtime', baseUrl: 'https://relay.example',
-    model: 'gpt-test', keyFingerprint: 'abcdef123456', cliVersion: '0.145.0'
+    model: 'gpt-test', keyFingerprint: 'abcdef123456', cliVersion: '0.149.0'
   };
   await fs.writeFile(path.join(accountRoot, 'account.json'), `${JSON.stringify(account)}\n`);
   const result = await run(process.execPath, [path.join(runtime, 'bin', 'codex_history_store.mjs'), 'append', '7', '运行时测试', '写入成功', 'generation-test', 'recovery'], {

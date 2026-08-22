@@ -14,7 +14,7 @@ test('login creates a secure session cookie and exposes CSRF token', async (t) =
   const accountStore = new AccountStore({
     root: path.join(dir, 'accounts'),
     codexBin: '/bin/true',
-    versionProvider: async () => '0.145.0-test',
+    versionProvider: async () => '0.149.0-test',
     loginRunner: async ({ codexHome, apiKey }) => {
       await fs.mkdir(codexHome, { recursive: true });
       await fs.writeFile(path.join(codexHome, 'auth.json'), `${JSON.stringify({ OPENAI_API_KEY: apiKey })}\n`, { mode: 0o600 });
@@ -78,7 +78,7 @@ test('login creates a secure session cookie and exposes CSRF token', async (t) =
   assert.doesNotMatch(accountListText, /server-test-secret-key/u);
   const accountList = JSON.parse(accountListText);
   assert.equal(accountList.accounts.length, 1);
-  assert.equal(accountList.cli.version, '0.145.0-test');
+  assert.equal(accountList.cli.version, '0.149.0-test');
   const enableResponse = await fetch(`http://127.0.0.1:${address.port}/api/accounts/${created.id}/enabled`, { method: 'PUT', headers: authenticatedHeaders, body: JSON.stringify({ enabled: true }) });
   assert.equal(enableResponse.status, 200);
   const settingsResponse = await fetch(`http://127.0.0.1:${address.port}/api/accounts/settings`, { method: 'PUT', headers: authenticatedHeaders, body: JSON.stringify({ globalMaxActiveTui: 12, globalMaxStartsPerMinute: 40 }) });

@@ -216,7 +216,7 @@ test('content cleanup and error classification include the exact forbidden-clien
   assert.equal(classifyFailure('unexpected status 520 Web Server Returned an Unknown Error'), 'server');
   assert.equal(classifyFailure('429 Too Many Requests'), 'rate_limit');
   assert.equal(classifyFailure('401 Unauthorized'), 'auth');
-  assert.equal(classifyFailure('Access forbidden (403): This channel does not allow the current client (detected: codex_exec/0.145.0)'), 'client_forbidden');
+  assert.equal(classifyFailure('Access forbidden (403): This channel does not allow the current client (detected: codex_exec/0.149.0)'), 'client_forbidden');
   assert.equal(classifyFailure('request timed out while waiting for response'), 'timeout');
   assert.equal(classifyFailure('stream disconnected before completion'), 'network');
   assert.equal(classifyFailure('', { timedOut: true }), 'timeout');
@@ -267,7 +267,7 @@ if (mode === 'resume') {
   const folder = path.join(root, '2026', '07', '27');
   fs.mkdirSync(folder, { recursive: true });
   file = path.join(folder, 'rollout-test-' + id + '.jsonl');
-  fs.writeFileSync(file, JSON.stringify({ type: 'session_meta', payload: { id, cwd, originator: 'codex-tui', cli_version: 'fake-0.145.0' } }) + '\\n');
+  fs.writeFileSync(file, JSON.stringify({ type: 'session_meta', payload: { id, cwd, originator: 'codex-tui', cli_version: 'fake-0.149.0' } }) + '\\n');
 }
 fs.appendFileSync(calls, JSON.stringify({ mode, id, taskId, cwd, args, hasExec: args.includes('exec'), term: process.env.TERM }) + '\\n');
 const message = process.env.FAKE_ONCE === '1' ? 'serial TUI result' : mode === 'resume' ? 'TUI resumed task ' + taskId : 'unexpected status 503 Service Unavailable';
