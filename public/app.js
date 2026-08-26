@@ -1934,10 +1934,21 @@
     }).filter(Boolean);
   }
 
+  function selectedHistoryCount() {
+    return state.historySelectionAll ? state.historyTotal : selectedHistoryItems().length;
+  }
+
+  function historyFilterBody() {
+    return {
+      date: $('#history-date').value || '',
+      query: $('#history-query').value.trim()
+    };
+  }
+
   function updateVisibleHistorySelection() {
     $$('.history-select', $('#history-list')).forEach((checkbox) => {
       const key = checkbox.dataset.historySelectionKey;
-      checkbox.checked = Boolean(key && state.historySelection.has(key));
+      checkbox.checked = Boolean(key && (state.historySelectionAll || state.historySelection.has(key)));
       checkbox.disabled = state.historySelectionLoading;
     });
   }
@@ -1968,8 +1979,13 @@
       checkbox.setAttribute('aria-label', `选择 ${item.taskName || `任务 ${item.taskId}`}`);
       checkbox.addEventListener('change', () => {
         ensureHistorySelectionScope(historyFilterScope());
+        if (state.historySelectionAll) {
+          state.historySelectionAll = false;
+          state.historySelection.clear();
+          state.historyItems.filter(historyRecordEditable).forEach((record) => state.historySelection.add(historySelectionKey(record)));
+        }
         if (checkbox.checked) state.historySelection.add(key); else state.historySelection.delete(key);
-        state.historySelectionAll = false;
+        updateVisibleHistorySelection();
         updateHistorySelectionBar();
       });
       row.append(checkbox);
@@ -2025,83 +2041,36 @@
 
   function updateHistorySelectionBar() {
     const bar = $('#history-selection-bar');
-    const selected = selectedHistoryItems();
-    const count = selected.length;
+    const count = selectedHistoryCount();
     const master = $('#history-select-all');
-    const allSelected = state.historySelectionLoading || state.historySelectionAll || (state.historyTotal > 0 && count === state.historyTotal);
+    const allSelected = state.historySelectionAll || (state.historyTotal > 0 && count === state.historyTotal);
     master.checked = allSelected;
     master.indeterminate = !allSelected && count > 0;
     master.disabled = state.historyTotal === 0;
-    $('#history-select-all-label').textContent = state.historySelectionLoading
-      ? `正在选择 ${state.historySelectionProgress} / ${state.historyTotal} 条`
-      : `全选全部结果（${state.historyTotal} 条）`;
+    $('#history-select-all-label').textContent = `选择全部结果（${state.historyTotal} 条）`;
     bar.hidden = state.historyTotal === 0;
-    $('#history-selection-count').textContent = `已选择 ${count} 条`;
+    $('#history-selection-count').textContent = state.historySelectionAll ? `已选择全部 ${count} 条` : `已选择 ${count} 条`;
     $('#delete-selected-history').hidden = state.historyView !== 'active';
     $('#restore-selected-history').hidden = state.historyView !== 'trash';
     $('#purge-selected-history').hidden = state.historyView !== 'trash';
     $('#delete-selected-history').disabled = count === 0 || state.historySelectionLoading;
     $('#restore-selected-history').disabled = count === 0 || state.historySelectionLoading;
     $('#purge-selected-history').disabled = count === 0 || state.historySelectionLoading;
+    $('span', $('#delete-selected-history')).textContent = state.historySelectionAll ? '全部移入回收站' : '移入回收站';
+    $('span', $('#restore-selected-history')).textContent = state.historySelectionAll ? '全部恢复' : '批量恢复';
+    $('span', $('#purge-selected-history')).textContent = state.historySelectionAll ? '全部永久删除' : '批量永久删除';
   }
 
-  async function selectAllHistoryResults(checked) {
+  function selectAllHistoryResults(checked) {
     const scope = historyFilterScope();
-    if (!checked) {
-      clearHistorySelection(scope);
-      updateVisibleHistorySelection();
-      updateHistorySelectionBar();
-      return;
-    }
-
-    let firstRequest;
-    try {
-      firstRequest = historyRequest({ offset: 0, limit: 500 });
-    } catch (error) {
-      toast('全选失败', formatError(error), 'error');
-      updateHistorySelectionBar();
-      return;
-    }
-    const selectionRequestId = ++state.historySelectionRequestId;
     state.historySelection.clear();
-    state.historySelectionScope = firstRequest.scope;
-    state.historySelectionAll = false;
-    state.historySelectionLoading = true;
+    state.historySelectionScope = scope;
+    state.historySelectionAll = Boolean(checked && state.historyTotal > 0);
+    state.historySelectionLoading = false;
     state.historySelectionProgress = 0;
+    state.historySelectionRequestId += 1;
     updateVisibleHistorySelection();
     updateHistorySelectionBar();
-
-    try {
-      let offset = 0;
-      let total = state.historyTotal;
-      while (true) {
-        const request = historyRequest({ offset, limit: 500 });
-        if (request.scope !== firstRequest.scope) return;
-        const data = await api(request.endpoint);
-        if (selectionRequestId !== state.historySelectionRequestId || firstRequest.scope !== historyFilterScope()) return;
-        const items = Array.isArray(data.items) ? data.items : [];
-        total = Number(data.total || 0);
-        items.filter(historyRecordEditable).forEach((item) => state.historySelection.add(historySelectionKey(item)));
-        offset += items.length;
-        state.historySelectionProgress = Math.min(offset, total);
-        updateHistorySelectionBar();
-        if (!items.length || offset >= total) break;
-      }
-      state.historySelectionAll = state.historySelection.size > 0 && state.historySelection.size === total;
-      if (!state.historySelection.size) toast('没有可批量操作的记录', '旧服务记录需要在原服务中处理', 'warning');
-    } catch (error) {
-      if (selectionRequestId !== state.historySelectionRequestId) return;
-      state.historySelection.clear();
-      state.historySelectionAll = false;
-      toast('全选失败', formatError(error), 'error');
-    } finally {
-      if (selectionRequestId === state.historySelectionRequestId) {
-        state.historySelectionLoading = false;
-        state.historySelectionProgress = 0;
-        updateVisibleHistorySelection();
-        updateHistorySelectionBar();
-      }
-    }
   }
 
   function setHistoryView(view) {
@@ -2202,23 +2171,32 @@
 
   async function deleteSelectedHistory() {
     const selected = selectedHistoryItems();
-    if (!selected.length) return;
-    const confirmed = await confirmAction({ title: `将 ${selected.length} 条记录移入回收站？`, message: '这些记录会从各自账户的去重历史和每日输出中移除。', confirmText: '批量移除', danger: true });
+    const all = state.historySelectionAll;
+    const count = selectedHistoryCount();
+    if (!count) return;
+    const confirmed = await confirmAction({ title: all ? `将全部 ${count} 条记录移入回收站？` : `将 ${count} 条记录移入回收站？`, message: all ? '当前筛选条件下的全部记录都会移入回收站，不受分页数量限制。' : '这些记录会从各自账户的去重历史和每日输出中移除。', confirmText: all ? '全部移入回收站' : '批量移除', danger: true });
     if (!confirmed) return;
-    const batches = historyOperationBatches(selected);
     const button = $('#delete-selected-history');
     setBusy(button, true, '处理中');
     try {
-      const results = await executeHistoryBatches(batches, 'batch-delete', 'POST');
-      const failed = results.filter((result) => result.status === 'rejected');
-      const succeeded = selected.length - failed.reduce((total, result) => total + result.ids.length, 0);
-      if (failed.length) throw new Error(`已处理 ${succeeded} 条，${failed.length} 个批次未完成：${formatError(failed[0].reason)}`);
-      toast('选中记录已移入回收站', `共处理 ${selected.length} 条记录`);
+      if (all) {
+        const accountId = $('#history-account').value || 'all';
+        const result = await api('/api/history/delete-all', { method: 'POST', body: { accountId, ...historyFilterBody() } });
+        if (result.failures?.length) throw new Error(`已处理 ${result.count} 条，${result.failures.length} 个账户未完成：${result.failures[0].accountName} ${result.failures[0].message}`);
+        toast('全部记录已移入回收站', `服务端共处理 ${result.count} 条记录`);
+      } else {
+        const batches = historyOperationBatches(selected);
+        const results = await executeHistoryBatches(batches, 'batch-delete', 'POST');
+        const failed = results.filter((result) => result.status === 'rejected');
+        const succeeded = selected.length - failed.reduce((total, result) => total + result.ids.length, 0);
+        if (failed.length) throw new Error(`已处理 ${succeeded} 条，${failed.length} 个批次未完成：${formatError(failed[0].reason)}`);
+        toast('选中记录已移入回收站', `共处理 ${selected.length} 条记录`);
+      }
     } catch (error) { toast('批量删除未完全成功', formatError(error), 'error'); }
     finally {
+      setBusy(button, false);
       clearHistorySelection(historyFilterScope());
       await refreshHistoryViews();
-      setBusy(button, false);
     }
   }
 
@@ -2252,32 +2230,41 @@
     return results;
   }
 
-  async function runSelectedHistoryAction({ endpoint, method, title, message, confirmText, successTitle, successMessage, buttonId }) {
+  async function runSelectedHistoryAction({ endpoint, allEndpoint, method, title, message, confirmText, successTitle, successMessage, buttonId }) {
     const selected = selectedHistoryItems();
-    if (!selected.length) return;
-    const confirmed = await confirmAction({ title: `${title} ${selected.length} 条记录？`, message, confirmText, danger: true });
+    const all = state.historySelectionAll;
+    const count = selectedHistoryCount();
+    if (!count) return;
+    const confirmed = await confirmAction({ title: all ? `${title}当前筛选的全部 ${count} 条记录？` : `${title} ${count} 条记录？`, message: all ? `${message} 当前筛选条件下的全部记录都会处理，不受分页数量限制。` : message, confirmText: all ? `全部${confirmText.replace(/^批量/u, '')}` : confirmText, danger: true });
     if (!confirmed) return;
-    const batches = historyOperationBatches(selected);
     const button = $(buttonId);
     setBusy(button, true, '处理中');
     try {
-      const results = await executeHistoryBatches(batches, endpoint, method);
-      const failed = results.filter((result) => result.status === 'rejected');
-      const failedCount = failed.reduce((total, result) => total + result.ids.length, 0);
-      if (failed.length) throw new Error(`已处理 ${selected.length - failedCount} 条，${failed.length} 个批次未完成：${formatError(failed[0].reason)}`);
-      toast(successTitle, successMessage || `共处理 ${selected.length} 条记录`);
+      let processed = selected.length;
+      if (all) {
+        const accountId = $('#history-account').value;
+        const result = await api(`/api/accounts/${accountId}/history/${allEndpoint}`, { method, body: historyFilterBody() });
+        processed = Number(result.count || 0);
+      } else {
+        const batches = historyOperationBatches(selected);
+        const results = await executeHistoryBatches(batches, endpoint, method);
+        const failed = results.filter((result) => result.status === 'rejected');
+        const failedCount = failed.reduce((total, result) => total + result.ids.length, 0);
+        if (failed.length) throw new Error(`已处理 ${selected.length - failedCount} 条，${failed.length} 个批次未完成：${formatError(failed[0].reason)}`);
+      }
+      toast(successTitle, all ? `服务端共处理 ${processed} 条记录` : (successMessage || `共处理 ${processed} 条记录`));
     } catch (error) {
       toast(`${title}未完全成功`, formatError(error), 'error');
     } finally {
+      setBusy(button, false);
       clearHistorySelection(historyFilterScope());
       await refreshHistoryViews();
-      setBusy(button, false);
     }
   }
 
   async function restoreSelectedHistory() {
     return runSelectedHistoryAction({
-      endpoint: 'batch-restore', method: 'POST', title: '恢复',
+      endpoint: 'batch-restore', allEndpoint: 'restore-all', method: 'POST', title: '恢复',
       message: '这些记录会重新加入去重历史和每日输出。', confirmText: '批量恢复',
       successTitle: '选中记录已恢复', successMessage: '去重历史与每日输出已重新同步', buttonId: '#restore-selected-history'
     });
@@ -2285,7 +2272,7 @@
 
   async function purgeSelectedHistory() {
     return runSelectedHistoryAction({
-      endpoint: 'batch-purge', method: 'DELETE', title: '永久删除',
+      endpoint: 'batch-purge', allEndpoint: 'purge-all', method: 'DELETE', title: '永久删除',
       message: '此操作无法从面板恢复，但审计日志会保留操作事件。', confirmText: '批量永久删除',
       successTitle: '选中回收站记录已永久删除', buttonId: '#purge-selected-history'
     });

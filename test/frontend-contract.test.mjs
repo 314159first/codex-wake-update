@@ -32,10 +32,14 @@ test('frontend literal id references exist and account data controls have stable
   ]) assert.match(script, new RegExp(endpoint.replaceAll('/', '\\/'), 'u'));
 
   assert.match(script, /function selectAllHistoryResults/u);
-  assert.match(script, /全选全部结果/u);
+  assert.match(script, /选择全部结果/u);
+  assert.match(script, /\/api\/history\/delete-all/u);
+  assert.match(script, /allEndpoint: 'restore-all'/u);
+  assert.match(script, /allEndpoint: 'purge-all'/u);
+  assert.doesNotMatch(script, /historyRequest\(\{ offset: 0, limit: 500 \}\)/u);
   assert.match(script, /executeHistoryBatches\(batches, 'batch-delete', 'POST'\)/u);
-  assert.match(script, /endpoint: 'batch-restore', method: 'POST'/u);
-  assert.match(script, /endpoint: 'batch-purge', method: 'DELETE'/u);
+  assert.match(script, /endpoint: 'batch-restore'.+method: 'POST'/u);
+  assert.match(script, /endpoint: 'batch-purge'.+method: 'DELETE'/u);
   assert.match(script, /function formatShanghaiLogTimestamp/u);
   assert.match(script, /timeZone: 'Asia\/Shanghai'/u);
   assert.match(script, /function splitLogLine/u);

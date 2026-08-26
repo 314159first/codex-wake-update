@@ -80,7 +80,7 @@ codex-wake-account@<UUID>.service
 
 ## 历史和日志
 
-每次成功内容同时写入账户内 JSONL 主记录、兼容 TSV 和每日输出。全局“生成记录”可按账户筛选，每条记录都带账户名称和 UUID；账户详情只显示该账户。编辑会增加 revision，删除先进入 30 天回收站，支持恢复和永久删除，批量删除也只作用于选中的账户记录。
+每次成功内容同时写入账户内 JSONL 主记录、兼容 TSV 和每日输出。全局“生成记录”可按账户筛选，每条记录都带账户名称和 UUID；账户详情只显示该账户。编辑会增加 revision，删除先进入 30 天回收站，支持恢复和永久删除。勾选“选择全部结果”后，面板由服务端直接处理当前账户、日期和关键词筛选命中的全部记录，不会逐页下载记录 ID，也没有 500 条上限；未勾选全部时仍可只处理手动选中的记录。
 
 运行日志位于账户自己的 `logs/`，由 logrotate 管理。全局日志页可以合并查看或按账户筛选；选中具体账户后可查看轮转文件、下载、清空当前文件、按日期删除旧文件或清空该账户全部日志。输出前会根据该账户 `auth.json` 对密钥做精确脱敏。日志和历史的写操作都记录面板审计事件。
 
@@ -128,6 +128,10 @@ codex-wake-account@<UUID>.service
 | `GET` | `/api/accounts/:id/history` | 获取该账户生成历史 |
 | `PATCH` | `/api/accounts/:id/history/:recordId` | 编辑记录并检查 revision |
 | `DELETE` | `/api/accounts/:id/history/:recordId` | 将记录移入回收站 |
+| `POST` | `/api/history/delete-all` | 按账户、日期和关键词将全部匹配记录移入回收站 |
+| `POST` | `/api/accounts/:id/history/delete-all` | 将该账户全部匹配记录移入回收站 |
+| `POST` | `/api/accounts/:id/history/restore-all` | 恢复该账户回收站中的全部匹配记录 |
+| `DELETE` | `/api/accounts/:id/history/purge-all` | 永久删除该账户回收站中的全部匹配记录 |
 | `DELETE` | `/api/accounts/:id` | 停止并归档账户 |
 | `GET` | `/api/accounts/stream` | SSE 实时状态 |
 | `PUT` | `/api/accounts/settings` | 修改跨账户硬上限 |

@@ -169,6 +169,11 @@ async function apiRequest(req, res, url, cfg, auth) {
   }
   if (route === '/api/tasks' && req.method === 'GET') return send(res, 200, { tasks: await readTasks(cfg.tasksFile) });
   if (route === '/api/tasks' && req.method === 'PUT') { const input = await body(req, 3 * 1024 * 1024); if (!Array.isArray(input.tasks)) throw new Error('tasks must be an array'); return cfg.tasksQueue.run(async () => { const tasks = await writeTasks(cfg.tasksFile, input.tasks); audit('tasks_saved', { count: tasks.length, ip: req.socket.remoteAddress || 'unknown' }); return send(res, 200, { tasks }); }); }
+  if (route === '/api/history/delete-all' && req.method === 'POST') {
+    const result = await removeFilteredHistory(cfg, await body(req), { actor: session.username });
+    audit('api_history_filtered_deleted', { accountId: result.accountId, count: result.count, failedAccounts: result.failures.length, username: session.username, ip: req.socket.remoteAddress || 'unknown' });
+    return send(res, 200, result);
+  }
   if (route === '/api/history' && req.method === 'GET') return send(res, 200, await unifiedHistory(cfg, url.searchParams));
   if (route === '/api/logs' && req.method === 'GET') return send(res, 200, await unifiedLogs(cfg, url.searchParams));
   if (route === '/api/password' && req.method === 'POST') { const input = await body(req); await auth.changePassword(input.currentPassword, input.newPassword); audit('password_changed', { ip: req.socket.remoteAddress || 'unknown' }); setCookie(res, SESSION_COOKIE, '', 0); return send(res, 200, { ok: true }); }
@@ -274,6 +279,27 @@ async function accountRequest(req, res, url, cfg, session) {
     const purged = await accountHistoryStore(cfg, account).purgeMany(input.ids, { actor: session.username });
     audit('api_account_history_batch_purged', { accountId: id, count: purged.length, username: session.username, ip: req.socket.remoteAddress || 'unknown' });
     return send(res, 200, { purged });
+  }
+  if (resource === 'history' && item === 'delete-all' && !operation && req.method === 'POST') {
+    const input = historyFilterInput(await body(req));
+    const account = await cfg.accountStore.get(id);
+    const result = await accountHistoryStore(cfg, account).removeFiltered({ ...input, actor: session.username });
+    audit('api_account_history_filtered_deleted', { accountId: id, count: result.count, username: session.username, ip: req.socket.remoteAddress || 'unknown' });
+    return send(res, 200, result);
+  }
+  if (resource === 'history' && item === 'restore-all' && !operation && req.method === 'POST') {
+    const input = historyFilterInput(await body(req));
+    const account = await cfg.accountStore.get(id);
+    const result = await accountHistoryStore(cfg, account).restoreFiltered({ ...input, actor: session.username });
+    audit('api_account_history_filtered_restored', { accountId: id, count: result.count, username: session.username, ip: req.socket.remoteAddress || 'unknown' });
+    return send(res, 200, result);
+  }
+  if (resource === 'history' && item === 'purge-all' && !operation && req.method === 'DELETE') {
+    const input = historyFilterInput(await body(req));
+    const account = await cfg.accountStore.get(id);
+    const result = await accountHistoryStore(cfg, account).purgeFiltered({ ...input, actor: session.username });
+    audit('api_account_history_filtered_purged', { accountId: id, count: result.count, username: session.username, ip: req.socket.remoteAddress || 'unknown' });
+    return send(res, 200, result);
   }
   if (resource === 'history' && item && !operation && req.method === 'PATCH') {
     const input = await body(req);
@@ -624,6 +650,45 @@ function historyParameters(params, { maxLimit = 200 } = {}) {
   if (date && !validDate(date)) throw new Error('date must use YYYY-MM-DD format');
   if (query.length > 200) throw new Error('task query is too long');
   return { limit, offset, date: date || '', query };
+}
+
+function historyFilterInput(input, { account = false } = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('history filter must be an object');
+  const allowed = new Set(account ? ['accountId', 'date', 'query'] : ['date', 'query']);
+  if (Object.keys(input).some((key) => !allowed.has(key))) throw new Error('history filter contains invalid fields');
+  if (input.date !== undefined && typeof input.date !== 'string') throw new Error('date must be a string');
+  if (input.query !== undefined && typeof input.query !== 'string') throw new Error('query must be a string');
+  const date = String(input.date || '').trim();
+  const query = String(input.query || '').trim();
+  if (date && !validDate(date)) throw new Error('date must use YYYY-MM-DD format');
+  if (query.length > 200) throw new Error('task query is too long');
+  if (!account) return { date, query };
+  const accountId = input.accountId || 'all';
+  if (accountId !== 'all' && !ACCOUNT_ID_PATTERN.test(String(accountId))) throw new Error('accountId is invalid');
+  return { accountId, date, query };
+}
+
+async function removeFilteredHistory(cfg, input, { actor = 'panel' } = {}) {
+  const { accountId, date, query } = historyFilterInput(input, { account: true });
+  const accounts = await cfg.accountStore.list();
+  const selected = accountId === 'all' ? accounts : accounts.filter((item) => item.id === accountId);
+  if (accountId !== 'all' && !selected.length) throw Object.assign(new Error('account not found'), { statusCode: 404, apiCode: 'ACCOUNT_NOT_FOUND' });
+
+  let count = 0;
+  const results = [];
+  const failures = [];
+  for (const accountRecord of selected) {
+    try {
+      const result = await accountHistoryStore(cfg, accountRecord).removeFiltered({ date, query, actor });
+      count += result.count;
+      results.push({ accountId: accountRecord.id, accountName: accountRecord.name, count: result.count });
+    } catch (error) {
+      if (accountId !== 'all') throw error;
+      audit('api_history_filtered_delete_account_failed', { accountId: accountRecord.id, error: error.message });
+      failures.push({ accountId: accountRecord.id, accountName: accountRecord.name, code: error.apiCode || 'HISTORY_DELETE_FAILED', message: '该账户处理失败，请查看面板日志' });
+    }
+  }
+  return { accountId, count, results, failures };
 }
 
 async function unifiedHistory(cfg, params) {

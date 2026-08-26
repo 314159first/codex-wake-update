@@ -128,6 +128,30 @@ test('account data APIs isolate history and logs while supporting edits, trash, 
   assert.equal((await batchPurgeResponse.json()).purged.length, 2);
   assert.equal((await (await request(`/api/accounts/${first.id}/history-trash?limit=20`)).json()).total, 0);
 
+  await firstHistory.append({ taskId: 5, taskName: '整批操作目标', content: '账户 A 待处理' });
+  await secondHistory.append({ taskId: 6, taskName: '整批操作目标', content: '账户 B 待处理' });
+  await firstHistory.append({ taskId: 7, taskName: '应当保留', content: '筛选后仍在历史中' });
+  const deleteAllResponse = await request('/api/history/delete-all', { method: 'POST', body: { accountId: 'all', date: '', query: '整批操作目标' } });
+  assert.equal(deleteAllResponse.status, 200);
+  const deleteAll = await deleteAllResponse.json();
+  assert.equal(deleteAll.count, 2);
+  assert.deepEqual(deleteAll.failures, []);
+  assert.equal((await firstHistory.list({ query: '整批操作目标' })).total, 0);
+  assert.equal((await secondHistory.list({ query: '整批操作目标' })).total, 0);
+
+  const restoreAllResponse = await request(`/api/accounts/${first.id}/history/restore-all`, { method: 'POST', body: { date: '', query: '整批操作目标' } });
+  assert.equal(restoreAllResponse.status, 200);
+  assert.equal((await restoreAllResponse.json()).count, 1);
+  assert.equal((await firstHistory.list({ query: '整批操作目标' })).total, 1);
+  const accountDeleteAllResponse = await request(`/api/accounts/${first.id}/history/delete-all`, { method: 'POST', body: { date: '', query: '整批操作目标' } });
+  assert.equal(accountDeleteAllResponse.status, 200);
+  assert.equal((await accountDeleteAllResponse.json()).count, 1);
+  const purgeAllResponse = await request(`/api/accounts/${first.id}/history/purge-all`, { method: 'DELETE', body: { date: '', query: '整批操作目标' } });
+  assert.equal(purgeAllResponse.status, 200);
+  assert.equal((await purgeAllResponse.json()).count, 1);
+  assert.equal((await firstHistory.list({ trash: true, query: '整批操作目标' })).total, 0);
+  assert.equal((await firstHistory.list({ query: '应当保留' })).total, 1);
+
   const globalLogs = await (await request('/api/logs?accountId=all&limit=100')).json();
   assert.deepEqual(new Set(globalLogs.items.map((item) => item.accountName)), new Set(['账户 A', '账户 B']));
   assert.doesNotMatch(globalLogs.logs, /unusual-secret-key-a/u);

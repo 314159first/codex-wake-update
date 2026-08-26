@@ -132,3 +132,54 @@ test('batch restore detects an active ID conflict before changing the trash', as
   assert.equal((await store.list({ trash: true })).total, 1);
   assert.equal((await store.list()).total, 1);
 });
+
+test('filtered history actions process more than 500 records without sending record ids', async (t) => {
+  const accountRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'codex-history-filtered-all-'));
+  t.after(() => fs.rm(accountRoot, { recursive: true, force: true }));
+  const account = {
+    id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', name: '账户 E', keyFingerprint: 'abcdef112233',
+    baseUrl: 'https://relay.example', model: 'gpt-test', cliVersion: '0.149.0'
+  };
+  const store = new AccountHistoryStore({ accountRoot, account, now: () => new Date('2026-08-26T09:00:00.000Z') });
+  await store.init();
+
+  const records = Array.from({ length: 506 }, (_, index) => ({
+    version: 1,
+    id: `bulk-record-${String(index).padStart(8, '0')}`,
+    accountId: account.id,
+    accountName: account.name,
+    keyFingerprint: account.keyFingerprint,
+    baseUrl: account.baseUrl,
+    model: account.model,
+    cliVersion: account.cliVersion,
+    createdAt: `2026-08-25T00:${String(Math.floor(index / 60) % 60).padStart(2, '0')}:${String(index % 60).padStart(2, '0')}.000Z`,
+    date: '2026-08-25',
+    taskId: index + 1,
+    taskName: index < 505 ? '批量目标' : '保留记录',
+    content: `内容 ${index}`,
+    generationId: null,
+    mode: 'serial',
+    revision: 1,
+    updatedAt: null,
+    edited: false
+  }));
+  const recordsFile = path.join(accountRoot, 'history', 'records', '2026-08-25.jsonl');
+  await fs.writeFile(recordsFile, `${records.map((record) => JSON.stringify(record)).join('\n')}\n`);
+
+  assert.deepEqual(await store.removeFiltered({ query: '批量目标', actor: 'admin' }), { count: 505 });
+  assert.equal((await store.list({ limit: 500 })).total, 1);
+  assert.equal((await store.list({ trash: true, limit: 500 })).total, 505);
+
+  assert.deepEqual(await store.restoreFiltered({ date: '2026-08-25', query: '批量目标', actor: 'admin' }), { count: 505 });
+  assert.equal((await store.list({ limit: 500 })).total, 506);
+  assert.equal((await store.list({ trash: true })).total, 0);
+
+  assert.deepEqual(await store.removeFiltered({ date: '2026-08-25', query: '批量目标', actor: 'admin' }), { count: 505 });
+  assert.deepEqual(await store.purgeFiltered({ query: '批量目标', actor: 'admin' }), { count: 505 });
+  assert.equal((await store.list({ trash: true })).total, 0);
+  assert.equal((await store.list()).total, 1);
+  const audit = await fs.readFile(path.join(accountRoot, 'history', 'audit.jsonl'), 'utf8');
+  assert.match(audit, /"action":"filtered-deleted"/u);
+  assert.match(audit, /"action":"filtered-restored"/u);
+  assert.match(audit, /"action":"filtered-purged"/u);
+});
