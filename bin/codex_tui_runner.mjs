@@ -133,6 +133,16 @@ function parseNewEvents(text, carry = '') {
   return { events, remainder };
 }
 
+function eventErrorText(error) {
+  if (!error) return '';
+  if (typeof error === 'string') return error;
+  if (typeof error === 'object') {
+    if (error.message) return String(error.message);
+    try { return JSON.stringify(error); } catch {}
+  }
+  return String(error);
+}
+
 async function waitForTaskComplete({ sessionFile, initialOffset, childClosed, deadlineMs, signal, pollIntervalMs }) {
   let offset = initialOffset;
   let carry = '';
@@ -152,9 +162,14 @@ async function waitForTaskComplete({ sessionFile, initialOffset, childClosed, de
       for (const row of parsed.events) {
         if (row?.type !== 'event_msg' || !row.payload) continue;
         if (row.payload.type === 'task_complete') {
-          return { completed: true, raw: String(row.payload.last_agent_message || ''), turnId: row.payload.turn_id || null };
+          return {
+            completed: true,
+            raw: String(row.payload.last_agent_message || ''),
+            error: eventErrorText(row.payload.error),
+            turnId: row.payload.turn_id || null
+          };
         }
-        if (row.payload.type === 'error') lastError = String(row.payload.message || row.payload.error || 'Codex reported an error');
+        if (row.payload.type === 'error') lastError = eventErrorText(row.payload.message || row.payload.error || 'Codex reported an error');
       }
     }
     if (childClosed()) return { completed: false, error: lastError };
@@ -195,14 +210,15 @@ export function isSchedulerSessionId(value) {
 }
 
 export function defaultClassifyFailure(logText, { timedOut = false, spawnError = null } = {}) {
-  if (timedOut) return 'timeout';
-  if (spawnError) return 'local';
   const text = String(logText || '');
+  if (spawnError) return 'local';
   if (/this channel does not allow the current client|current client (?:is )?not allowed|detected:\s*codex_exec|client[_ -]?forbidden/iu.test(text)) return 'client_forbidden';
   if (/INVALID_API_KEY|401\s+Unauthorized|authentication (?:failed|required)|not logged in|unexpected status\s+401(?:\D|$)|HTTP\S*\s+401(?:\D|$)/iu.test(text)) return 'auth';
   if (/403\s+Forbidden|Access forbidden|unexpected status\s+403(?:\D|$)|HTTP\S*\s+403(?:\D|$)/iu.test(text)) return 'auth';
   if (/429\s+Too Many Requests|unexpected status\s+429(?:\D|$)|rate[ -]?limit|too many requests/iu.test(text)) return 'rate_limit';
-  if (/unexpected status\s+5\d{2}(?:\D|$)|HTTP\S*\s+5\d{2}(?:\D|$)|(?:status(?: code)?|response)\s*[:=]?\s*5\d{2}(?:\D|$)|\b5\d{2}\s+(?:Internal Server Error|Bad Gateway|Service Unavailable|Gateway Timeout|Web Server Returned)/iu.test(text)) return 'server';
+  if (/current model .*load .*(?:limit|上限)|模型.*负载.*(?:上限|达到)|负载已经达到上限|model .*overload|high demand|capacity .*reached|server exited unexpectedly|unexpected status\s+5\d{2}(?:\D|$)|HTTP\S*\s+5\d{2}(?:\D|$)|(?:status(?: code)?|response)\s*[:=]?\s*5\d{2}(?:\D|$)|\b5\d{2}\s+(?:Internal Server Error|Bad Gateway|Service Unavailable|Gateway Timeout|Web Server Returned)/iu.test(text)) return 'server';
+  if (/database is locked|sqlite.*locked|SQLITE_BUSY/iu.test(text)) return 'local';
+  if (timedOut) return 'timeout';
   if (/request timed out|operation timed out|deadline exceeded|context deadline exceeded/iu.test(text)) return 'timeout';
   if (/ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|connection (?:reset|refused|closed|error)|network (?:error|unreachable)|socket hang up|timed out connecting|error sending request|failed to send request|stream disconnected|TLS (?:error|handshake)|DNS (?:error|failure)/iu.test(text)) return 'network';
   return 'unknown';
@@ -377,9 +393,12 @@ export function createCodexTuiRunner({
       });
       if (canceled) return { status: 'error', category: 'cancelled', detail: 'worker canceled', sessionId, sessionFile };
       if (completed.completed) {
-        const strongFailure = classifyFailure(`${completed.raw}\n${transcript}`, {});
+        // A resumed session's terminal pane contains older turns and their 429/503
+        // messages. Only the current structured completion or its raw output can
+        // determine this turn's result.
+        const strongFailure = classifyFailure(completed.error || completed.raw, {});
         if (strongFailure !== 'unknown') {
-          return { status: 'error', category: strongFailure, detail: clampText(lastLogLines(`${completed.raw}\n${transcript}`)), sessionId, sessionFile };
+          return { status: 'error', category: strongFailure, detail: clampText(completed.error || lastLogLines(completed.raw)), sessionId, sessionFile };
         }
         return { status: 'success', raw: completed.raw, sessionId, sessionFile, turnId: completed.turnId };
       }

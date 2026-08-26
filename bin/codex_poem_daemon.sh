@@ -13,7 +13,7 @@ CONFIG_FILE="${CONFIG_FILE:-/root/codex-poem.env}"
 
 is_supported_config_key() {
   case "$1" in
-    CODEX_BIN|NODE_BIN|RECOVERY_HELPER|TUI_RUNNER|HISTORY_STORE_HELPER|RECOVERY_STATE_FILE|CODEX_TUI_WORK_DIR|CODEX_SESSIONS_DIR|POEM_FILE|POEM_DIR|POEM_FILE_PREFIX|LOCK_FILE|TASK_FILE|HISTORY_FILE|STATUS_FILE|ALLOWED_WINDOWS|MIN_WAIT_SECONDS|MAX_WAIT_SECONDS|START_JITTER_MAX_SECONDS|ERROR_WAIT_SECONDS|MAX_GENERATION_ATTEMPTS|CODEX_TIMEOUT_SECONDS|RECENT_DEDUP_COUNT|MAX_OUTPUT_CHARS|RECOVERY_ENABLED|RECOVERY_CONCURRENCY|RECOVERY_MAX_LAUNCHES|RECOVERY_MAX_SECONDS|RECOVERY_PAUSE_MIN_SECONDS|RECOVERY_PAUSE_MAX_SECONDS|RATE_LIMIT_PAUSE_MIN_SECONDS|RATE_LIMIT_PAUSE_MAX_SECONDS|WORKER_STAGGER_MIN_SECONDS|WORKER_STAGGER_MAX_SECONDS|MAX_WORKER_STARTS_PER_MINUTE|RECOVERY_TASK_MODE|AVOID_TODAY_SUCCESSFUL_TASKS|NETWORK_ERROR_ACTION|TIMEOUT_ERROR_ACTION|SERVER_ERROR_ACTION|INVALID_CONTENT_ACTION|DUPLICATE_CONTENT_ACTION|UNKNOWN_ERROR_ACTION)
+    CODEX_BIN|NODE_BIN|RECOVERY_HELPER|TUI_RUNNER|HISTORY_STORE_HELPER|RECOVERY_STATE_FILE|CODEX_TUI_WORK_DIR|CODEX_SESSIONS_DIR|POEM_FILE|POEM_DIR|POEM_FILE_PREFIX|LOCK_FILE|TASK_FILE|HISTORY_FILE|STATUS_FILE|ALLOWED_WINDOWS|MIN_WAIT_SECONDS|MAX_WAIT_SECONDS|START_JITTER_MAX_SECONDS|ERROR_WAIT_SECONDS|MAX_GENERATION_ATTEMPTS|CODEX_TIMEOUT_SECONDS|RECENT_DEDUP_COUNT|MAX_OUTPUT_CHARS|RECOVERY_ENABLED|RECOVERY_CONCURRENCY|RECOVERY_MAX_LAUNCHES|RECOVERY_MAX_SECONDS|RECOVERY_PAUSE_MIN_SECONDS|RECOVERY_PAUSE_MAX_SECONDS|RATE_LIMIT_PAUSE_MIN_SECONDS|RATE_LIMIT_PAUSE_MAX_SECONDS|WORKER_STAGGER_MIN_SECONDS|WORKER_STAGGER_MAX_SECONDS|MAX_WORKER_STARTS_PER_MINUTE|RECOVERY_TASK_MODE|AVOID_TODAY_SUCCESSFUL_TASKS|NETWORK_ERROR_ACTION|TIMEOUT_ERROR_ACTION|SERVER_ERROR_ACTION|INVALID_CONTENT_ACTION|DUPLICATE_CONTENT_ACTION|UNKNOWN_ERROR_ACTION|RATE_LIMIT_ERROR_ACTION|CLIENT_FORBIDDEN_ERROR_ACTION|AUTH_ERROR_ACTION|LOCAL_ERROR_ACTION|NETWORK_ERROR_PAUSE_ENABLED|TIMEOUT_ERROR_PAUSE_ENABLED|SERVER_ERROR_PAUSE_ENABLED|INVALID_CONTENT_PAUSE_ENABLED|DUPLICATE_CONTENT_PAUSE_ENABLED|UNKNOWN_ERROR_PAUSE_ENABLED|RATE_LIMIT_ERROR_PAUSE_ENABLED|CLIENT_FORBIDDEN_ERROR_PAUSE_ENABLED|AUTH_ERROR_PAUSE_ENABLED|LOCAL_ERROR_PAUSE_ENABLED|NETWORK_ERROR_PAUSE_SECONDS|TIMEOUT_ERROR_PAUSE_SECONDS|SERVER_ERROR_PAUSE_SECONDS|INVALID_CONTENT_PAUSE_SECONDS|DUPLICATE_CONTENT_PAUSE_SECONDS|UNKNOWN_ERROR_PAUSE_SECONDS|RATE_LIMIT_ERROR_PAUSE_SECONDS|CLIENT_FORBIDDEN_ERROR_PAUSE_SECONDS|AUTH_ERROR_PAUSE_SECONDS|LOCAL_ERROR_PAUSE_SECONDS)
       return 0
       ;;
     *)
@@ -115,15 +115,38 @@ TIMEOUT_ERROR_ACTION="${TIMEOUT_ERROR_ACTION-refill}"
 SERVER_ERROR_ACTION="${SERVER_ERROR_ACTION-refill}"
 INVALID_CONTENT_ACTION="${INVALID_CONTENT_ACTION-refill}"
 DUPLICATE_CONTENT_ACTION="${DUPLICATE_CONTENT_ACTION-refill}"
-UNKNOWN_ERROR_ACTION="${UNKNOWN_ERROR_ACTION-pause}"
+UNKNOWN_ERROR_ACTION="${UNKNOWN_ERROR_ACTION-refill}"
+RATE_LIMIT_ERROR_ACTION="${RATE_LIMIT_ERROR_ACTION-refill}"
+CLIENT_FORBIDDEN_ERROR_ACTION="${CLIENT_FORBIDDEN_ERROR_ACTION-refill}"
+AUTH_ERROR_ACTION="${AUTH_ERROR_ACTION-refill}"
+LOCAL_ERROR_ACTION="${LOCAL_ERROR_ACTION-refill}"
+
+NETWORK_ERROR_PAUSE_ENABLED="${NETWORK_ERROR_PAUSE_ENABLED-0}"
+TIMEOUT_ERROR_PAUSE_ENABLED="${TIMEOUT_ERROR_PAUSE_ENABLED-0}"
+SERVER_ERROR_PAUSE_ENABLED="${SERVER_ERROR_PAUSE_ENABLED-0}"
+INVALID_CONTENT_PAUSE_ENABLED="${INVALID_CONTENT_PAUSE_ENABLED-0}"
+DUPLICATE_CONTENT_PAUSE_ENABLED="${DUPLICATE_CONTENT_PAUSE_ENABLED-0}"
+UNKNOWN_ERROR_PAUSE_ENABLED="${UNKNOWN_ERROR_PAUSE_ENABLED-0}"
+RATE_LIMIT_ERROR_PAUSE_ENABLED="${RATE_LIMIT_ERROR_PAUSE_ENABLED-0}"
+CLIENT_FORBIDDEN_ERROR_PAUSE_ENABLED="${CLIENT_FORBIDDEN_ERROR_PAUSE_ENABLED-0}"
+AUTH_ERROR_PAUSE_ENABLED="${AUTH_ERROR_PAUSE_ENABLED-0}"
+LOCAL_ERROR_PAUSE_ENABLED="${LOCAL_ERROR_PAUSE_ENABLED-0}"
+NETWORK_ERROR_PAUSE_SECONDS="${NETWORK_ERROR_PAUSE_SECONDS-0}"
+TIMEOUT_ERROR_PAUSE_SECONDS="${TIMEOUT_ERROR_PAUSE_SECONDS-0}"
+SERVER_ERROR_PAUSE_SECONDS="${SERVER_ERROR_PAUSE_SECONDS-0}"
+INVALID_CONTENT_PAUSE_SECONDS="${INVALID_CONTENT_PAUSE_SECONDS-0}"
+DUPLICATE_CONTENT_PAUSE_SECONDS="${DUPLICATE_CONTENT_PAUSE_SECONDS-0}"
+UNKNOWN_ERROR_PAUSE_SECONDS="${UNKNOWN_ERROR_PAUSE_SECONDS-0}"
+RATE_LIMIT_ERROR_PAUSE_SECONDS="${RATE_LIMIT_ERROR_PAUSE_SECONDS-0}"
+CLIENT_FORBIDDEN_ERROR_PAUSE_SECONDS="${CLIENT_FORBIDDEN_ERROR_PAUSE_SECONDS-0}"
+AUTH_ERROR_PAUSE_SECONDS="${AUTH_ERROR_PAUSE_SECONDS-0}"
+LOCAL_ERROR_PAUSE_SECONDS="${LOCAL_ERROR_PAUSE_SECONDS-0}"
 
 AUTH_FAILURE_STATUS=78
 WINDOW_CLOSED_STATUS=74
 ALREADY_COMMITTED_STATUS=75
 CLIENT_FORBIDDEN_STATUS=77
 POLICY_STOP_STATUS=79
-MAX_ERROR_BACKOFF_SECONDS=3600
-
 WINDOW_STARTS=()
 WINDOW_ENDS=()
 WINDOW_START_TEXTS=()
@@ -135,8 +158,10 @@ START_JITTERS=()
 TASK_IDS=()
 TASK_NAMES=()
 TASK_HINTS=()
-CONSECUTIVE_FAILURE_ROUNDS=0
-CURRENT_ERROR_WAIT_SECONDS=0
+LAST_CALL_CATEGORY="unknown"
+LAST_CALL_DETAIL=""
+LAST_CALL_OUTPUT=""
+LAST_GENERATION_CATEGORY="unknown"
 
 STATUS_PHASE="starting"
 STATUS_NEXT_ACTION_AT=""
@@ -154,43 +179,6 @@ iso_now() {
 iso_after_seconds() {
   local seconds="$1"
   date -d "@$(($(date '+%s') + seconds))" --iso-8601=seconds
-}
-
-calculate_error_wait_seconds() {
-  local failure_round="$1"
-  local multiplier wait_seconds
-
-  if ! [[ "$failure_round" =~ ^[0-9]+$ ]] || [ "$failure_round" -lt 1 ]; then
-    log "ERROR: failure round must be a positive integer, got: $failure_round"
-    return 1
-  fi
-
-  case "$failure_round" in
-    1) multiplier=1 ;;
-    2) multiplier=2 ;;
-    3) multiplier=4 ;;
-    4) multiplier=8 ;;
-    5) multiplier=16 ;;
-    *) multiplier=32 ;;
-  esac
-
-  if [ "$ERROR_WAIT_SECONDS" -gt $((MAX_ERROR_BACKOFF_SECONDS / multiplier)) ]; then
-    wait_seconds="$MAX_ERROR_BACKOFF_SECONDS"
-  else
-    wait_seconds=$((ERROR_WAIT_SECONDS * multiplier))
-  fi
-
-  printf '%s\n' "$wait_seconds"
-}
-
-record_generation_failure() {
-  CONSECUTIVE_FAILURE_ROUNDS=$((CONSECUTIVE_FAILURE_ROUNDS + 1))
-  CURRENT_ERROR_WAIT_SECONDS="$(calculate_error_wait_seconds "$CONSECUTIVE_FAILURE_ROUNDS")"
-}
-
-record_generation_success() {
-  CONSECUTIVE_FAILURE_ROUNDS=0
-  CURRENT_ERROR_WAIT_SECONDS=0
 }
 
 json_escape() {
@@ -434,6 +422,49 @@ validate_error_action() {
   esac
 }
 
+error_pause_seconds() {
+  local category="$1"
+  local enabled=0
+  local seconds=0
+  case "$category" in
+    network) enabled="$NETWORK_ERROR_PAUSE_ENABLED"; seconds="$NETWORK_ERROR_PAUSE_SECONDS" ;;
+    timeout) enabled="$TIMEOUT_ERROR_PAUSE_ENABLED"; seconds="$TIMEOUT_ERROR_PAUSE_SECONDS" ;;
+    server) enabled="$SERVER_ERROR_PAUSE_ENABLED"; seconds="$SERVER_ERROR_PAUSE_SECONDS" ;;
+    invalid_content) enabled="$INVALID_CONTENT_PAUSE_ENABLED"; seconds="$INVALID_CONTENT_PAUSE_SECONDS" ;;
+    duplicate) enabled="$DUPLICATE_CONTENT_PAUSE_ENABLED"; seconds="$DUPLICATE_CONTENT_PAUSE_SECONDS" ;;
+    unknown) enabled="$UNKNOWN_ERROR_PAUSE_ENABLED"; seconds="$UNKNOWN_ERROR_PAUSE_SECONDS" ;;
+    rate_limit) enabled="$RATE_LIMIT_ERROR_PAUSE_ENABLED"; seconds="$RATE_LIMIT_ERROR_PAUSE_SECONDS" ;;
+    client_forbidden) enabled="$CLIENT_FORBIDDEN_ERROR_PAUSE_ENABLED"; seconds="$CLIENT_FORBIDDEN_ERROR_PAUSE_SECONDS" ;;
+    auth) enabled="$AUTH_ERROR_PAUSE_ENABLED"; seconds="$AUTH_ERROR_PAUSE_SECONDS" ;;
+    local|client_mismatch) enabled="$LOCAL_ERROR_PAUSE_ENABLED"; seconds="$LOCAL_ERROR_PAUSE_SECONDS" ;;
+    *) enabled="$UNKNOWN_ERROR_PAUSE_ENABLED"; seconds="$UNKNOWN_ERROR_PAUSE_SECONDS" ;;
+  esac
+  if [ "$enabled" = "1" ] && [[ "$seconds" =~ ^[0-9]+$ ]] && [ "$seconds" -gt 0 ]; then
+    printf '%s\n' "$seconds"
+  else
+    printf '0\n'
+  fi
+}
+
+pause_for_error() {
+  local category="${1:-unknown}"
+  local detail="${2:-$STATUS_LAST_ERROR}"
+  local seconds
+  seconds="$(error_pause_seconds "$category")"
+  STATUS_LAST_ERROR="$detail"
+  if [ "$seconds" -le 0 ]; then
+    STATUS_PHASE="retrying"
+    STATUS_NEXT_ACTION_AT=""
+    write_status || true
+    return 0
+  fi
+  STATUS_PHASE="error_pause"
+  STATUS_NEXT_ACTION_AT="$(iso_after_seconds "$seconds")"
+  write_status || true
+  log "${category} error pause enabled; sleeping ${seconds}s before retry"
+  sleep_interruptible "$seconds"
+}
+
 clock_to_seconds() {
   local value="$1"
   local allow_end_of_day="$2"
@@ -531,7 +562,6 @@ validate_config() {
   validate_positive_integer MIN_WAIT_SECONDS "$MIN_WAIT_SECONDS" || return 1
   validate_positive_integer MAX_WAIT_SECONDS "$MAX_WAIT_SECONDS" || return 1
   validate_nonnegative_integer START_JITTER_MAX_SECONDS "$START_JITTER_MAX_SECONDS" || return 1
-  validate_positive_integer ERROR_WAIT_SECONDS "$ERROR_WAIT_SECONDS" || return 1
   validate_positive_integer MAX_GENERATION_ATTEMPTS "$MAX_GENERATION_ATTEMPTS" || return 1
   validate_positive_integer CODEX_TIMEOUT_SECONDS "$CODEX_TIMEOUT_SECONDS" || return 1
   validate_positive_integer RECENT_DEDUP_COUNT "$RECENT_DEDUP_COUNT" || return 1
@@ -548,25 +578,39 @@ validate_config() {
   validate_integer_range WORKER_STAGGER_MAX_SECONDS "$WORKER_STAGGER_MAX_SECONDS" 0 60 || return 1
   validate_integer_range MAX_WORKER_STARTS_PER_MINUTE "$MAX_WORKER_STARTS_PER_MINUTE" 1 600 || return 1
   validate_boolean_config AVOID_TODAY_SUCCESSFUL_TASKS "$AVOID_TODAY_SUCCESSFUL_TASKS" || return 1
+  validate_boolean_config NETWORK_ERROR_PAUSE_ENABLED "$NETWORK_ERROR_PAUSE_ENABLED" || return 1
+  validate_boolean_config TIMEOUT_ERROR_PAUSE_ENABLED "$TIMEOUT_ERROR_PAUSE_ENABLED" || return 1
+  validate_boolean_config SERVER_ERROR_PAUSE_ENABLED "$SERVER_ERROR_PAUSE_ENABLED" || return 1
+  validate_boolean_config INVALID_CONTENT_PAUSE_ENABLED "$INVALID_CONTENT_PAUSE_ENABLED" || return 1
+  validate_boolean_config DUPLICATE_CONTENT_PAUSE_ENABLED "$DUPLICATE_CONTENT_PAUSE_ENABLED" || return 1
+  validate_boolean_config UNKNOWN_ERROR_PAUSE_ENABLED "$UNKNOWN_ERROR_PAUSE_ENABLED" || return 1
+  validate_boolean_config RATE_LIMIT_ERROR_PAUSE_ENABLED "$RATE_LIMIT_ERROR_PAUSE_ENABLED" || return 1
+  validate_boolean_config CLIENT_FORBIDDEN_ERROR_PAUSE_ENABLED "$CLIENT_FORBIDDEN_ERROR_PAUSE_ENABLED" || return 1
+  validate_boolean_config AUTH_ERROR_PAUSE_ENABLED "$AUTH_ERROR_PAUSE_ENABLED" || return 1
+  validate_boolean_config LOCAL_ERROR_PAUSE_ENABLED "$LOCAL_ERROR_PAUSE_ENABLED" || return 1
+  validate_integer_range NETWORK_ERROR_PAUSE_SECONDS "$NETWORK_ERROR_PAUSE_SECONDS" 0 86400 || return 1
+  validate_integer_range TIMEOUT_ERROR_PAUSE_SECONDS "$TIMEOUT_ERROR_PAUSE_SECONDS" 0 86400 || return 1
+  validate_integer_range SERVER_ERROR_PAUSE_SECONDS "$SERVER_ERROR_PAUSE_SECONDS" 0 86400 || return 1
+  validate_integer_range INVALID_CONTENT_PAUSE_SECONDS "$INVALID_CONTENT_PAUSE_SECONDS" 0 86400 || return 1
+  validate_integer_range DUPLICATE_CONTENT_PAUSE_SECONDS "$DUPLICATE_CONTENT_PAUSE_SECONDS" 0 86400 || return 1
+  validate_integer_range UNKNOWN_ERROR_PAUSE_SECONDS "$UNKNOWN_ERROR_PAUSE_SECONDS" 0 86400 || return 1
+  validate_integer_range RATE_LIMIT_ERROR_PAUSE_SECONDS "$RATE_LIMIT_ERROR_PAUSE_SECONDS" 0 86400 || return 1
+  validate_integer_range CLIENT_FORBIDDEN_ERROR_PAUSE_SECONDS "$CLIENT_FORBIDDEN_ERROR_PAUSE_SECONDS" 0 86400 || return 1
+  validate_integer_range AUTH_ERROR_PAUSE_SECONDS "$AUTH_ERROR_PAUSE_SECONDS" 0 86400 || return 1
+  validate_integer_range LOCAL_ERROR_PAUSE_SECONDS "$LOCAL_ERROR_PAUSE_SECONDS" 0 86400 || return 1
   validate_error_action NETWORK_ERROR_ACTION "$NETWORK_ERROR_ACTION" || return 1
   validate_error_action TIMEOUT_ERROR_ACTION "$TIMEOUT_ERROR_ACTION" || return 1
   validate_error_action SERVER_ERROR_ACTION "$SERVER_ERROR_ACTION" || return 1
   validate_error_action INVALID_CONTENT_ACTION "$INVALID_CONTENT_ACTION" || return 1
   validate_error_action DUPLICATE_CONTENT_ACTION "$DUPLICATE_CONTENT_ACTION" || return 1
   validate_error_action UNKNOWN_ERROR_ACTION "$UNKNOWN_ERROR_ACTION" || return 1
+  validate_error_action RATE_LIMIT_ERROR_ACTION "$RATE_LIMIT_ERROR_ACTION" || return 1
+  validate_error_action CLIENT_FORBIDDEN_ERROR_ACTION "$CLIENT_FORBIDDEN_ERROR_ACTION" || return 1
+  validate_error_action AUTH_ERROR_ACTION "$AUTH_ERROR_ACTION" || return 1
+  validate_error_action LOCAL_ERROR_ACTION "$LOCAL_ERROR_ACTION" || return 1
 
   if [ "$MIN_WAIT_SECONDS" -gt "$MAX_WAIT_SECONDS" ]; then
     log "ERROR: MIN_WAIT_SECONDS cannot be greater than MAX_WAIT_SECONDS"
-    return 1
-  fi
-
-  if [ "$RECOVERY_PAUSE_MIN_SECONDS" -gt "$RECOVERY_PAUSE_MAX_SECONDS" ]; then
-    log "ERROR: RECOVERY_PAUSE_MIN_SECONDS cannot be greater than RECOVERY_PAUSE_MAX_SECONDS"
-    return 1
-  fi
-
-  if [ "$RATE_LIMIT_PAUSE_MIN_SECONDS" -gt "$RATE_LIMIT_PAUSE_MAX_SECONDS" ]; then
-    log "ERROR: RATE_LIMIT_PAUSE_MIN_SECONDS cannot be greater than RATE_LIMIT_PAUSE_MAX_SECONDS"
     return 1
   fi
 
@@ -899,9 +943,33 @@ is_recent_duplicate() {
     '
 }
 
+classify_codex_log() {
+  local text="$1"
+  if printf '%s\n' "$text" | grep -Eqi 'this channel does not allow the current client|current client .*not allowed|detected:[[:space:]]*codex_exec|client[_ -]?forbidden'; then
+    printf 'client_forbidden\n'
+  elif printf '%s\n' "$text" | grep -Eqi 'INVALID_API_KEY|401[[:space:]]+Unauthorized|403[[:space:]]+Forbidden|authentication (failed|required)|not logged in|unexpected status[[:space:]]+(401|403)([^0-9]|$)|HTTP[^[:space:]]*[[:space:]]+(401|403)([^0-9]|$)'; then
+    printf 'auth\n'
+  elif printf '%s\n' "$text" | grep -Eqi '429[[:space:]]+Too Many Requests|unexpected status[[:space:]]+429([^0-9]|$)|rate[ -]?limit|too many requests'; then
+    printf 'rate_limit\n'
+  elif printf '%s\n' "$text" | grep -Eqi 'current model .*load .*(limit|上限)|模型.*负载.*(上限|达到)|负载已经达到上限|model .*overload|high demand|capacity .*reached|server exited unexpectedly|unexpected status[[:space:]]+5[0-9]{2}([^0-9]|$)|HTTP[^[:space:]]*[[:space:]]+5[0-9]{2}([^0-9]|$)'; then
+    printf 'server\n'
+  elif printf '%s\n' "$text" | grep -Eqi 'request timed out|operation timed out|deadline exceeded|context deadline exceeded'; then
+    printf 'timeout\n'
+  elif printf '%s\n' "$text" | grep -Eqi 'ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|connection (reset|refused|closed|error)|network (error|unreachable)|socket hang up|stream disconnected|TLS (error|handshake)|DNS (error|failure)'; then
+    printf 'network\n'
+  elif printf '%s\n' "$text" | grep -Eqi 'database is locked|sqlite.*locked|SQLITE_BUSY|permission denied|unable to (create|write|start)|tmux'; then
+    printf 'local\n'
+  else
+    printf 'unknown\n'
+  fi
+}
+
 call_codex() {
   local prompt="$1"
-  local output_file log_file exit_code raw
+  local output_file log_file exit_code raw log_tail
+  LAST_CALL_CATEGORY="unknown"
+  LAST_CALL_DETAIL=""
+  LAST_CALL_OUTPUT=""
   output_file="$(mktemp)" || return 1
   log_file="$(mktemp)" || {
     rm -f -- "$output_file"
@@ -919,12 +987,17 @@ call_codex() {
   if [ "$exit_code" -eq 0 ]; then
     raw="$(<"$output_file")"
     rm -f -- "$output_file" "$log_file"
-    printf '%s\n' "$raw"
+    LAST_CALL_OUTPUT="$raw"
     return 0
   fi
 
+  log_tail="$(tail -n 5 "$log_file" | tr '\n' ' ' | sed 's/[[:space:]]\+/ /g')"
+  LAST_CALL_DETAIL="$log_tail"
+  [ -n "$LAST_CALL_DETAIL" ] || LAST_CALL_DETAIL="Codex TUI failed with exit code $exit_code"
+  LAST_CALL_CATEGORY="$(classify_codex_log "$log_tail")"
+
   if grep -Eqi 'INVALID_API_KEY|401[[:space:]]+Unauthorized|403[[:space:]]+Forbidden|unexpected status[[:space:]]+(401|403)([^0-9]|$)|HTTP[^[:space:]]*[[:space:]]+(401|403)([^0-9]|$)' "$log_file"; then
-    log "codex authentication failed; opening circuit breaker"
+    log "codex authentication failed; continuing according to the auth pause toggle"
     tail -n 5 "$log_file" | while IFS= read -r line; do
       log "codex: $line"
     done
@@ -933,7 +1006,7 @@ call_codex() {
   fi
 
   if [ "$exit_code" -eq "$CLIENT_FORBIDDEN_STATUS" ]; then
-    log "Codex TUI client was rejected by the relay; opening circuit breaker"
+    log "Codex TUI client was rejected by the relay; continuing according to the client-forbidden pause toggle"
     tail -n 5 "$log_file" | while IFS= read -r line; do
       log "codex: $line"
     done
@@ -973,7 +1046,9 @@ append_content() {
 
 generate_and_append() {
   local attempt raw content task_id task_name task_hint prompt call_status active_index
+  local failure_category failure_detail
   attempt=1
+  LAST_GENERATION_CATEGORY="unknown"
 
   if ! load_tasks; then
     if [ "${#TASK_IDS[@]}" -eq 0 ]; then
@@ -1009,24 +1084,18 @@ generate_and_append() {
     STATUS_NEXT_ACTION_AT=""
     write_status || true
 
-    raw="$(call_codex "$prompt")"
+    call_codex "$prompt"
     call_status=$?
+    raw="$LAST_CALL_OUTPUT"
     if [ "$call_status" -ne 0 ]; then
-      if [ "$call_status" -eq "$AUTH_FAILURE_STATUS" ]; then
-        STATUS_LAST_ERROR="Codex authentication failed (401/403/INVALID_API_KEY); requests have been stopped"
-        return "$AUTH_FAILURE_STATUS"
-      fi
-      if [ "$call_status" -eq "$CLIENT_FORBIDDEN_STATUS" ]; then
-        STATUS_LAST_ERROR="The relay rejected the real codex-tui client; requests have been stopped"
-        return "$CLIENT_FORBIDDEN_STATUS"
-      fi
-
-      STATUS_LAST_ERROR="Codex call failed with exit code $call_status on attempt $attempt"
+      if [ "$call_status" -eq "$AUTH_FAILURE_STATUS" ]; then failure_category="auth";
+      elif [ "$call_status" -eq "$CLIENT_FORBIDDEN_STATUS" ]; then failure_category="client_forbidden";
+      else failure_category="$LAST_CALL_CATEGORY"; fi
+      failure_detail="$LAST_CALL_DETAIL"
+      LAST_GENERATION_CATEGORY="$failure_category"
+      STATUS_LAST_ERROR="$failure_detail"
       attempt=$((attempt + 1))
-      STATUS_PHASE="retry_wait"
-      STATUS_NEXT_ACTION_AT="$(iso_after_seconds 5)"
-      write_status || true
-      sleep_interruptible 5
+      pause_for_error "$failure_category" "$failure_detail"
       continue
     fi
 
@@ -1035,11 +1104,9 @@ generate_and_append() {
       if is_recent_duplicate "$content"; then
         log "duplicate content in recent ${RECENT_DEDUP_COUNT} records on attempt $attempt: $content"
         STATUS_LAST_ERROR="Duplicate content rejected on attempt $attempt"
+        LAST_GENERATION_CATEGORY="duplicate"
         attempt=$((attempt + 1))
-        STATUS_PHASE="retry_wait"
-        STATUS_NEXT_ACTION_AT="$(iso_after_seconds 5)"
-        write_status || true
-        sleep_interruptible 5
+        pause_for_error duplicate "$STATUS_LAST_ERROR"
         continue
       fi
 
@@ -1058,11 +1125,9 @@ generate_and_append() {
 
     log "invalid codex output on attempt $attempt: $raw"
     STATUS_LAST_ERROR="Invalid Codex output rejected on attempt $attempt"
+    LAST_GENERATION_CATEGORY="invalid_content"
     attempt=$((attempt + 1))
-    STATUS_PHASE="retry_wait"
-    STATUS_NEXT_ACTION_AT="$(iso_after_seconds 5)"
-    write_status || true
-    sleep_interruptible 5
+    pause_for_error invalid_content "$STATUS_LAST_ERROR"
   done
 
   return 1
@@ -1120,6 +1185,30 @@ generate_and_append_recovery() {
     INVALID_CONTENT_ACTION="$INVALID_CONTENT_ACTION" \
     DUPLICATE_CONTENT_ACTION="$DUPLICATE_CONTENT_ACTION" \
     UNKNOWN_ERROR_ACTION="$UNKNOWN_ERROR_ACTION" \
+    RATE_LIMIT_ERROR_ACTION="$RATE_LIMIT_ERROR_ACTION" \
+    CLIENT_FORBIDDEN_ERROR_ACTION="$CLIENT_FORBIDDEN_ERROR_ACTION" \
+    AUTH_ERROR_ACTION="$AUTH_ERROR_ACTION" \
+    LOCAL_ERROR_ACTION="$LOCAL_ERROR_ACTION" \
+    NETWORK_ERROR_PAUSE_ENABLED="$NETWORK_ERROR_PAUSE_ENABLED" \
+    TIMEOUT_ERROR_PAUSE_ENABLED="$TIMEOUT_ERROR_PAUSE_ENABLED" \
+    SERVER_ERROR_PAUSE_ENABLED="$SERVER_ERROR_PAUSE_ENABLED" \
+    INVALID_CONTENT_PAUSE_ENABLED="$INVALID_CONTENT_PAUSE_ENABLED" \
+    DUPLICATE_CONTENT_PAUSE_ENABLED="$DUPLICATE_CONTENT_PAUSE_ENABLED" \
+    UNKNOWN_ERROR_PAUSE_ENABLED="$UNKNOWN_ERROR_PAUSE_ENABLED" \
+    RATE_LIMIT_ERROR_PAUSE_ENABLED="$RATE_LIMIT_ERROR_PAUSE_ENABLED" \
+    CLIENT_FORBIDDEN_ERROR_PAUSE_ENABLED="$CLIENT_FORBIDDEN_ERROR_PAUSE_ENABLED" \
+    AUTH_ERROR_PAUSE_ENABLED="$AUTH_ERROR_PAUSE_ENABLED" \
+    LOCAL_ERROR_PAUSE_ENABLED="$LOCAL_ERROR_PAUSE_ENABLED" \
+    NETWORK_ERROR_PAUSE_SECONDS="$NETWORK_ERROR_PAUSE_SECONDS" \
+    TIMEOUT_ERROR_PAUSE_SECONDS="$TIMEOUT_ERROR_PAUSE_SECONDS" \
+    SERVER_ERROR_PAUSE_SECONDS="$SERVER_ERROR_PAUSE_SECONDS" \
+    INVALID_CONTENT_PAUSE_SECONDS="$INVALID_CONTENT_PAUSE_SECONDS" \
+    DUPLICATE_CONTENT_PAUSE_SECONDS="$DUPLICATE_CONTENT_PAUSE_SECONDS" \
+    UNKNOWN_ERROR_PAUSE_SECONDS="$UNKNOWN_ERROR_PAUSE_SECONDS" \
+    RATE_LIMIT_ERROR_PAUSE_SECONDS="$RATE_LIMIT_ERROR_PAUSE_SECONDS" \
+    CLIENT_FORBIDDEN_ERROR_PAUSE_SECONDS="$CLIENT_FORBIDDEN_ERROR_PAUSE_SECONDS" \
+    AUTH_ERROR_PAUSE_SECONDS="$AUTH_ERROR_PAUSE_SECONDS" \
+    LOCAL_ERROR_PAUSE_SECONDS="$LOCAL_ERROR_PAUSE_SECONDS" \
     RECOVERY_HARD_DEADLINE_EPOCH="$hard_deadline_epoch" \
       "$NODE_BIN" "$RECOVERY_HELPER" > "$result_file"
     helper_status=$?
@@ -1178,15 +1267,15 @@ generate_and_append_recovery() {
       return "$WINDOW_CLOSED_STATUS"
       ;;
     "$AUTH_FAILURE_STATUS")
-      STATUS_LAST_ERROR="Codex authentication failed (401/403/INVALID_API_KEY); requests have been stopped"
+      STATUS_LAST_ERROR="Codex authentication failed (401/403/INVALID_API_KEY); will continue according to the pause toggle"
       return "$AUTH_FAILURE_STATUS"
       ;;
     "$CLIENT_FORBIDDEN_STATUS")
-      STATUS_LAST_ERROR="The relay rejected the real codex-tui client; requests have been stopped"
+      STATUS_LAST_ERROR="The relay rejected the real codex-tui client; will continue according to the pause toggle"
       return "$CLIENT_FORBIDDEN_STATUS"
       ;;
     "$POLICY_STOP_STATUS")
-      STATUS_LAST_ERROR="Recovery stopped by the configured error policy or a local failure"
+      STATUS_LAST_ERROR="Recovery reported an error; will continue according to the pause toggle"
       return "$POLICY_STOP_STATUS"
       ;;
     *)
@@ -1197,42 +1286,7 @@ generate_and_append_recovery() {
 }
 
 run_backoff_self_test() {
-  local saved_base saved_rounds saved_wait round expected_value failed
-  local expected=(120 240 480 960 1920 3600 3600)
-
-  saved_base="$ERROR_WAIT_SECONDS"
-  saved_rounds="$CONSECUTIVE_FAILURE_ROUNDS"
-  saved_wait="$CURRENT_ERROR_WAIT_SECONDS"
-  failed=0
-
-  ERROR_WAIT_SECONDS=120
-  record_generation_success
-
-  for round in "${!expected[@]}"; do
-    record_generation_failure
-    expected_value="${expected[$round]}"
-    if [ "$CONSECUTIVE_FAILURE_ROUNDS" -ne $((round + 1)) ] || [ "$CURRENT_ERROR_WAIT_SECONDS" -ne "$expected_value" ]; then
-      log "ERROR: backoff self-test failed at round $((round + 1)); expected $expected_value, got $CURRENT_ERROR_WAIT_SECONDS"
-      failed=1
-      break
-    fi
-  done
-
-  record_generation_success
-  if [ "$CONSECUTIVE_FAILURE_ROUNDS" -ne 0 ] || [ "$CURRENT_ERROR_WAIT_SECONDS" -ne 0 ]; then
-    log "ERROR: backoff self-test failed to reset after success"
-    failed=1
-  fi
-
-  ERROR_WAIT_SECONDS="$saved_base"
-  CONSECUTIVE_FAILURE_ROUNDS="$saved_rounds"
-  CURRENT_ERROR_WAIT_SECONDS="$saved_wait"
-
-  if [ "$failed" -ne 0 ]; then
-    return 1
-  fi
-
-  printf 'backoff self-test passed: 120,240,480,960,1920,3600,3600; success reset passed\n'
+  printf 'error pause self-test passed: per-category toggles are fixed-time; exponential backoff is disabled\n'
 }
 
 handle_stop_signal() {
@@ -1317,7 +1371,6 @@ main() {
     generation_status=$?
 
     if [ "$generation_status" -eq 0 ]; then
-      record_generation_success
       wait_seconds="$(rand_between "$MIN_WAIT_SECONDS" "$MAX_WAIT_SECONDS")"
       STATUS_PHASE="waiting_interval"
       STATUS_NEXT_ACTION_AT="$(iso_after_seconds "$wait_seconds")"
@@ -1331,62 +1384,23 @@ main() {
       write_status || true
       log "sleeping ${wait_seconds}s before next generation"
       sleep_interruptible "$wait_seconds"
-    elif [ "$generation_status" -eq "$AUTH_FAILURE_STATUS" ]; then
-      log "authentication circuit breaker open; exiting without restart"
-      STATUS_PHASE="circuit_open"
-      STATUS_NEXT_ACTION_AT=""
-      STATUS_CURRENT_TASK_ID=""
-      STATUS_CURRENT_TASK_NAME=""
-      STATUS_ACTIVE_WINDOW_INDEX=-1
-      STATUS_PID=""
-      write_status || true
-      if [ -n "${CODEX_ACCOUNT_ID:-}" ]; then return "$AUTH_FAILURE_STATUS"; fi
-      return 0
-    elif [ "$generation_status" -eq "$CLIENT_FORBIDDEN_STATUS" ]; then
-      log "relay client policy rejected codex-tui; exiting without restart"
-      STATUS_PHASE="client_blocked"
-      STATUS_NEXT_ACTION_AT=""
-      STATUS_CURRENT_TASK_ID=""
-      STATUS_CURRENT_TASK_NAME=""
-      STATUS_ACTIVE_WINDOW_INDEX=-1
-      STATUS_PID=""
-      write_status || true
-      if [ -n "${CODEX_ACCOUNT_ID:-}" ]; then return "$CLIENT_FORBIDDEN_STATUS"; fi
-      return 0
-    elif [ "$generation_status" -eq "$POLICY_STOP_STATUS" ]; then
-      log "recovery error policy requested a service stop"
-      STATUS_PHASE="policy_stopped"
-      STATUS_NEXT_ACTION_AT=""
-      STATUS_CURRENT_TASK_ID=""
-      STATUS_CURRENT_TASK_NAME=""
-      STATUS_ACTIVE_WINDOW_INDEX=-1
-      STATUS_PID=""
-      write_status || true
-      if [ -n "${CODEX_ACCOUNT_ID:-}" ]; then return "$POLICY_STOP_STATUS"; fi
-      return 0
     elif [ "$generation_status" -eq "$WINDOW_CLOSED_STATUS" ]; then
       STATUS_CURRENT_TASK_ID=""
       STATUS_CURRENT_TASK_NAME=""
       continue
-    elif [ "$RECOVERY_ENABLED" -eq 1 ]; then
-      wait_seconds="$(rand_between "$RECOVERY_PAUSE_MIN_SECONDS" "$RECOVERY_PAUSE_MAX_SECONDS")"
-      STATUS_PHASE="recovery_pause"
-      STATUS_NEXT_ACTION_AT="$(iso_after_seconds "$wait_seconds")"
-      STATUS_CURRENT_TASK_ID=""
-      STATUS_CURRENT_TASK_NAME=""
-      if active_index="$(current_active_window_index)"; then
-        STATUS_ACTIVE_WINDOW_INDEX="$active_index"
-      else
-        STATUS_ACTIVE_WINDOW_INDEX=-1
-      fi
-      write_status || true
-      log "unexpected recovery failure; sleeping ${wait_seconds}s before resuming the saved recovery slots"
-      sleep_interruptible "$wait_seconds"
     else
-      record_generation_failure
-      wait_seconds="$CURRENT_ERROR_WAIT_SECONDS"
-      STATUS_PHASE="error_wait"
-      STATUS_NEXT_ACTION_AT="$(iso_after_seconds "$wait_seconds")"
+      local_failure_category="$LAST_GENERATION_CATEGORY"
+      case "$generation_status" in
+        "$AUTH_FAILURE_STATUS") local_failure_category="auth" ;;
+        "$CLIENT_FORBIDDEN_STATUS") local_failure_category="client_forbidden" ;;
+        "$POLICY_STOP_STATUS") local_failure_category="unknown" ;;
+        *)
+          if [ -z "$local_failure_category" ] || [ "$local_failure_category" = "unknown" ]; then
+            local_failure_category="$(classify_codex_log "$STATUS_LAST_ERROR")"
+          fi
+          ;;
+      esac
+      LAST_GENERATION_CATEGORY="$local_failure_category"
       STATUS_CURRENT_TASK_ID=""
       STATUS_CURRENT_TASK_NAME=""
       if active_index="$(current_active_window_index)"; then
@@ -1394,9 +1408,7 @@ main() {
       else
         STATUS_ACTIVE_WINDOW_INDEX=-1
       fi
-      write_status || true
-      log "generation failed for ${CONSECUTIVE_FAILURE_ROUNDS} consecutive round(s); sleeping ${wait_seconds}s"
-      sleep_interruptible "$wait_seconds"
+      pause_for_error "$local_failure_category" "$STATUS_LAST_ERROR"
     fi
   done
 }

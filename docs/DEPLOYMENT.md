@@ -135,7 +135,7 @@ codex login status
 3. 服务端不会只允许 `codex_exec`，因为本项目明确不使用 `codex exec`。
 4. 自定义 CA、代理或供应商所需的环境变量在 systemd 环境中同样可见。
 
-出现 `This channel does not allow the current client` 时，调度器会停止。这是保护策略，不会通过伪造 User-Agent 绕过中转限制。
+出现 `This channel does not allow the current client` 时，错误会归类为 `client_forbidden`；调度器仍使用真实 `codex-tui` 并按该类别暂停开关继续补位，不会通过伪造 User-Agent 或切换 `codex exec` 绕过中转限制。
 
 ## 4. 获取源码
 

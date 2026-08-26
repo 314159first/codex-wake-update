@@ -44,7 +44,7 @@ CONFIG_FILE=/root/codex-poem.env /root/codex_poem_daemon.sh --check-config
 | `MIN_WAIT_SECONDS` | `120` | 1 至 86400 | 成功后随机等待下限 |
 | `MAX_WAIT_SECONDS` | `180` | 1 至 86400 | 成功后随机等待上限 |
 | `START_JITTER_MAX_SECONDS` | `300` | 0 至 86400 | 每个时间段每天生成一次 0 至该值的随机起始延迟 |
-| `ERROR_WAIT_SECONDS` | `60` | 1 至 3600 | 串行模式整轮失败后的基础等待 |
+| `ERROR_WAIT_SECONDS` | `60` | 兼容字段 | 历史配置字段，当前不参与错误等待；错误是否暂停由各类别开关控制 |
 
 ### 2.1 `ALLOWED_WINDOWS`
 
@@ -82,18 +82,17 @@ ALLOWED_WINDOWS=08:30-12:00,14:00-18:00,19:00-23:00
 | `RECENT_DEDUP_COUNT` | `100` | 1 至 10000 | 对比最近多少条历史内容 |
 | `MAX_OUTPUT_CHARS` | `80` | 1 至 10000 | 清洗后单行内容的最大 Unicode 字符数 |
 
-### 3.1 串行模式的“尝试”和“轮”
+### 3.1 串行模式的尝试
 
 当 `RECOVERY_ENABLED=0`：
 
-- 一轮只选择一个任务。
-- 最多尝试 `MAX_GENERATION_ATTEMPTS` 次。
-- 同一轮相邻尝试之间固定等待 5 秒，此等待没有独立配置项。
-- 全部尝试都失败才算一轮失败。
-- 连续整轮失败后的等待为基础值的 1、2、4、8、16、32 倍，封顶 3600 秒。
-- 成功一次会立即清零连续失败计数。
+- 一次生成选择一个任务，最多调用 `MAX_GENERATION_ATTEMPTS` 次。
+- 每次错误都会按错误类别查找 `*_ERROR_PAUSE_ENABLED` 与 `*_ERROR_PAUSE_SECONDS`。
+- 开关关闭或秒数为 0 时立即进入下一次尝试；开关开启时固定等待指定秒数。
+- 不存在“第几轮”的指数退避，也不会自动把等待时间乘以 2。
+- 达到最大尝试次数后回到调度主循环，账户守护进程继续运行。
 
-例如 `ERROR_WAIT_SECONDS=10` 时，连续失败等待依次为 10、20、40、80、160、320、320 秒，直到成功。该规则在并发恢复开启时不使用。
+`ERROR_WAIT_SECONDS` 仅为旧配置保留，不再决定任何等待时间。
 
 ### 3.2 输出清洗与拒绝
 
@@ -114,10 +113,6 @@ ALLOWED_WINDOWS=08:30-12:00,14:00-18:00,19:00-23:00
 | `RECOVERY_CONCURRENCY` | `3` | 1 至 10 | 锁存恢复后希望同时保持的槽位数 |
 | `RECOVERY_MAX_LAUNCHES` | `30` | 1 至 100 | 单批所有进程启动总数 |
 | `RECOVERY_MAX_SECONDS` | `300` | 30 至 3600 | 单批从开始到暂停的最长时间 |
-| `RECOVERY_PAUSE_MIN_SECONDS` | `5` | 1 至 3600 | 普通批次随机暂停下限 |
-| `RECOVERY_PAUSE_MAX_SECONDS` | `20` | 1 至 3600 | 普通批次随机暂停上限 |
-| `RATE_LIMIT_PAUSE_MIN_SECONDS` | `60` | 1 至 3600 | 429 限流暂停下限 |
-| `RATE_LIMIT_PAUSE_MAX_SECONDS` | `180` | 1 至 3600 | 429 限流暂停上限 |
 | `WORKER_STAGGER_MIN_SECONDS` | `1` | 0 至 60 | 恢复进程相邻启动的随机错峰下限 |
 | `WORKER_STAGGER_MAX_SECONDS` | `3` | 0 至 60 | 恢复进程相邻启动的随机错峰上限 |
 | `MAX_WORKER_STARTS_PER_MINUTE` | `10` | 1 至 600 | 任意滚动 60 秒内允许的全部启动数 |
@@ -130,7 +125,6 @@ ALLOWED_WINDOWS=08:30-12:00,14:00-18:00,19:00-23:00
 RECOVERY_MAX_LAUNCHES >= RECOVERY_CONCURRENCY
 RECOVERY_MAX_SECONDS >= CODEX_TIMEOUT_SECONDS
 MAX_WORKER_STARTS_PER_MINUTE >= RECOVERY_CONCURRENCY
-最小暂停 <= 最大暂停
 最小错峰 <= 最大错峰
 ```
 
@@ -162,9 +156,8 @@ WORKER_STAGGER_MAX_SECONDS=1
 
 “单批”是资源计数区间，不是重新抽取任务的一轮。
 
-- 批次从最初探测或上次批次暂停结束时开始。
-- 达到 `RECOVERY_MAX_LAUNCHES` 或 `RECOVERY_MAX_SECONDS` 后，所有活动进程停止。
-- 随机暂停后，批次启动数和批次计时归零。
+- 批次从最初探测或上次批次计数重置时开始。
+- 达到 `RECOVERY_MAX_LAUNCHES` 或 `RECOVERY_MAX_SECONDS` 后，批次启动数和计时立即归零；活动进程不因该限制被强制停止。
 - 槽位、任务、已有会话 UUID、各槽位累计启动次数都保留。
 - 恢复后继续使用 `codex resume`，不会重新选择另一组任务。
 
@@ -184,43 +177,39 @@ WORKER_STAGGER_MAX_SECONDS=1
 - PID、运行状态、开始/结束时间。
 - 启动次数、重启次数和最近错误。
 
-首次启动槽位时运行真实交互式 `codex`。如果该槽位已取得会话 UUID，下一次运行使用 `codex resume <UUID> <PROMPT>`。时间窗结束、批次暂停或 systemd 重启都不会取消这种绑定。
+首次启动槽位时运行真实交互式 `codex`。如果该槽位已取得会话 UUID，下一次运行使用 `codex resume <UUID> <PROMPT>`。时间窗结束、批次计数重置或 systemd 重启都不会取消这种绑定。
 
 成功结果先写入内容和历史，然后清理本 generation 创建且通过路径、UUID、工作目录和 `originator=codex-tui` 校验的会话。项目不会批量删除用户的其他 Codex 会话。
 
-## 5. 错误处理策略
+## 5. 错误暂停策略
 
-可配置值：
+每类错误有两个字段，面板中显示为一个开关和一个固定秒数输入：
 
-| 值 | 行为 |
-| --- | --- |
-| `refill` | 失败槽位回到等待状态，继续补位以维持目标并发；其他活动槽位继续 |
-| `pause` | 终止当前批次的活动进程，按普通恢复暂停范围随机等待，再继续相同槽位 |
-| `stop` | 停止本次恢复并让定时服务正常退出，等待人工处理和手动启动 |
-
-可配置变量：
-
-| 错误类别 | 变量 | 默认 |
+| 错误类别 | 开关 | 秒数 |
 | --- | --- | --- |
-| 网络连接、DNS、TLS、连接重置 | `NETWORK_ERROR_ACTION` | `refill` |
-| 单个调用超时 | `TIMEOUT_ERROR_ACTION` | `refill` |
-| HTTP 5xx | `SERVER_ERROR_ACTION` | `refill` |
-| 清洗后内容无效 | `INVALID_CONTENT_ACTION` | `refill` |
-| 最近历史完全重复 | `DUPLICATE_CONTENT_ACTION` | `refill` |
-| 无法归类的错误 | `UNKNOWN_ERROR_ACTION` | `pause` |
+| 网络连接、DNS、TLS、连接重置 | `NETWORK_ERROR_PAUSE_ENABLED` | `NETWORK_ERROR_PAUSE_SECONDS` |
+| 单个调用超时 | `TIMEOUT_ERROR_PAUSE_ENABLED` | `TIMEOUT_ERROR_PAUSE_SECONDS` |
+| HTTP 5xx、模型负载、`high demand` | `SERVER_ERROR_PAUSE_ENABLED` | `SERVER_ERROR_PAUSE_SECONDS` |
+| 清洗后内容无效 | `INVALID_CONTENT_PAUSE_ENABLED` | `INVALID_CONTENT_PAUSE_SECONDS` |
+| 最近历史完全重复 | `DUPLICATE_CONTENT_PAUSE_ENABLED` | `DUPLICATE_CONTENT_PAUSE_SECONDS` |
+| 无法归类的错误 | `UNKNOWN_ERROR_PAUSE_ENABLED` | `UNKNOWN_ERROR_PAUSE_SECONDS` |
+| HTTP 429 / rate limit | `RATE_LIMIT_ERROR_PAUSE_ENABLED` | `RATE_LIMIT_ERROR_PAUSE_SECONDS` |
+| 中转拒绝 `codex-tui` | `CLIENT_FORBIDDEN_ERROR_PAUSE_ENABLED` | `CLIENT_FORBIDDEN_ERROR_PAUSE_SECONDS` |
+| 401、403、无效 API Key、未登录 | `AUTH_ERROR_PAUSE_ENABLED` | `AUTH_ERROR_PAUSE_SECONDS` |
+| tmux、权限、路径、写入或本机进程错误 | `LOCAL_ERROR_PAUSE_ENABLED` | `LOCAL_ERROR_PAUSE_SECONDS` |
 
-以下策略固定，面板不能改：
+默认所有 `*_PAUSE_ENABLED=0`、`*_PAUSE_SECONDS=0`。关闭时失败槽位立即补位，串行模式立即进入下一次尝试；开启时仅当前错误类别固定暂停填写的秒数，然后继续相同任务和槽位。暂停不会停止账户守护进程，也没有指数退避、随机扩大或全局“错误等待”参数。
 
-| 错误类别 | 固定行为 | 原因 |
+旧的 `*_ERROR_ACTION`、`ERROR_WAIT_SECONDS`、`RECOVERY_PAUSE_*` 和 `RATE_LIMIT_PAUSE_*` 字段继续接受以便读取旧配置，但恢复逻辑不再依据它们停止、指数退避或随机暂停。
+
+以下安全校验仍不允许被策略绕过：
+
+| 错误类别 | 行为 | 原因 |
 | --- | --- | --- |
-| HTTP 429 / rate limit | 限流暂停 | 防止继续扩容加重限流 |
-| 401、403、无效 API Key、未登录 | 停止 | 需要修复身份或权限 |
-| 中转拒绝 `codex-tui` | 停止 | 不伪造其他客户端绕过政策 |
-| tmux、权限、路径、写入或进程启动错误 | 停止 | 本机环境需要人工修复 |
 | 会话文件丢失 | 清空该槽位 UUID 后补位 | 允许同任务创建一个新会话 |
-| 会话 originator 不是 `codex-tui` | 停止 | 防止错误接管或删除其他类型会话 |
+| 会话 originator 不是 `codex-tui` | 清空该槽位 UUID 后补位 | 防止错误接管或删除其他类型会话 |
 
-服务因认证、客户端拒绝或 `stop` 策略退出时返回成功状态，使 systemd 不会无限自动重启。修复原因后执行：
+服务只有收到人工停止信号或本机启动/配置失败时才会停止。上游认证、客户端拒绝、429 和 5xx 等错误会按对应开关继续调度。修复本机问题后执行：
 
 ```bash
 systemctl start codex-poem.service
@@ -347,11 +336,17 @@ POEM_FILE_PREFIX=codex-daily
 TASK_FILE=/root/codex_task_types.txt
 HISTORY_FILE=/root/codex_task_history.tsv
 STATUS_FILE=/run/codex-poem/status.json
-RATE_LIMIT_PAUSE_MIN_SECONDS=60
-RATE_LIMIT_PAUSE_MAX_SECONDS=180
+NETWORK_ERROR_PAUSE_ENABLED=0
+NETWORK_ERROR_PAUSE_SECONDS=0
+SERVER_ERROR_PAUSE_ENABLED=0
+SERVER_ERROR_PAUSE_SECONDS=0
+RATE_LIMIT_ERROR_PAUSE_ENABLED=0
+RATE_LIMIT_ERROR_PAUSE_SECONDS=0
+AUTH_ERROR_PAUSE_ENABLED=0
+AUTH_ERROR_PAUSE_SECONDS=0
 ```
 
-因此默认版本应按推荐路径部署。如果自行修改上述高级路径或 429 暂停范围，之后在面板保存运行计划会恢复为默认值。要长期支持自定义布局，需要同步修改 `lib/storage.mjs` 的 `ADVANCED_ENV`，运行测试并重新部署 Web 服务。
+因此默认版本应按推荐路径部署。错误暂停开关和秒数由面板保存；旧的随机暂停范围不会再被写入或使用。
 
 面板保存流程：
 
@@ -371,9 +366,10 @@ RATE_LIMIT_PAUSE_MAX_SECONDS=180
 RECOVERY_ENABLED=0
 MAX_GENERATION_ATTEMPTS=3
 CODEX_TIMEOUT_SECONDS=120
-ERROR_WAIT_SECONDS=30
 MIN_WAIT_SECONDS=120
 MAX_WAIT_SECONDS=180
+AUTH_ERROR_PAUSE_ENABLED=0
+AUTH_ERROR_PAUSE_SECONDS=0
 ```
 
 ### 11.2 三槽位温和恢复
@@ -383,8 +379,6 @@ RECOVERY_ENABLED=1
 RECOVERY_CONCURRENCY=3
 RECOVERY_MAX_LAUNCHES=15
 RECOVERY_MAX_SECONDS=300
-RECOVERY_PAUSE_MIN_SECONDS=10
-RECOVERY_PAUSE_MAX_SECONDS=30
 WORKER_STAGGER_MIN_SECONDS=1
 WORKER_STAGGER_MAX_SECONDS=3
 MAX_WORKER_STARTS_PER_MINUTE=6
@@ -398,8 +392,6 @@ RECOVERY_ENABLED=1
 RECOVERY_CONCURRENCY=10
 RECOVERY_MAX_LAUNCHES=30
 RECOVERY_MAX_SECONDS=300
-RECOVERY_PAUSE_MIN_SECONDS=5
-RECOVERY_PAUSE_MAX_SECONDS=20
 WORKER_STAGGER_MIN_SECONDS=1
 WORKER_STAGGER_MAX_SECONDS=3
 MAX_WORKER_STARTS_PER_MINUTE=11

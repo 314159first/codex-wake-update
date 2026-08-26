@@ -177,7 +177,6 @@
                 <label class="field"><span>最短等待</span><span class="unit-input"><input name="minWaitMinutes" type="number" min="0.0167" max="1440" step="0.0167" required><em>分钟</em></span><small class="field-error" data-error-for="minWaitMinutes"></small></label>
                 <label class="field"><span>最长等待</span><span class="unit-input"><input name="maxWaitMinutes" type="number" min="0.0167" max="1440" step="0.0167" required><em>分钟</em></span><small class="field-error" data-error-for="maxWaitMinutes"></small></label>
                 <label class="field"><span>时间段开始随机延迟</span><span class="unit-input"><input name="startJitterMinutes" type="number" min="0" max="1440" step="0.0167" required><em>分钟</em></span><small class="field-help">填 0 表示关闭随机延迟</small><small class="field-error" data-error-for="startJitterMinutes"></small></label>
-                <label class="field"><span>串行失败基础等待</span><span class="unit-input"><input name="errorWaitSeconds" type="number" min="1" max="3600" step="1" required><em>秒</em></span><small class="field-help">并发恢复关闭时使用</small><small class="field-error" data-error-for="errorWaitSeconds"></small></label>
               </div>
             </section>
 
@@ -192,7 +191,7 @@
             </section>
 
             <section class="form-section">
-              <div class="section-heading bordered recovery-heading">
+                <div class="section-heading bordered recovery-heading">
                 <div><h2>并发恢复</h2><p>新任务先使用一个真实 Codex TUI；失败后固定槽位并持续恢复，成功后才回到单进程。</p></div>
                 <label class="switch"><input name="recoveryEnabled" type="checkbox"><span></span><em id="recovery-enabled-label">关闭</em></label>
               </div>
@@ -201,9 +200,7 @@
                 <div class="form-grid three">
                   <label class="field"><span>恢复并发上限</span><span class="unit-input"><input name="recoveryConcurrency" type="number" min="1" max="10" step="1" required><em>个</em></span><small class="field-error" data-error-for="recoveryConcurrency"></small></label>
                   <label class="field"><span>单批最大启动数</span><span class="unit-input"><input name="recoveryMaxLaunches" type="number" min="1" max="100" step="1" required><em>个</em></span><small class="field-help">成功、失败和超时启动都计入总数</small><small class="field-error" data-error-for="recoveryMaxLaunches"></small></label>
-                  <label class="field"><span>单批最长时间</span><span class="unit-input"><input name="recoveryMaxSeconds" type="number" min="30" max="3600" step="1" required><em>秒</em></span><small class="field-help">达到限制后随机暂停，再恢复同一批槽位与任务</small><small class="field-error" data-error-for="recoveryMaxSeconds"></small></label>
-                  <label class="field"><span>随机暂停下限</span><span class="unit-input"><input name="recoveryPauseMinSeconds" type="number" min="1" max="3600" step="1" required><em>秒</em></span><small class="field-error" data-error-for="recoveryPauseMinSeconds"></small></label>
-                  <label class="field"><span>随机暂停上限</span><span class="unit-input"><input name="recoveryPauseMaxSeconds" type="number" min="1" max="3600" step="1" required><em>秒</em></span><small class="field-error" data-error-for="recoveryPauseMaxSeconds"></small></label>
+                  <label class="field"><span>单批最长时间</span><span class="unit-input"><input name="recoveryMaxSeconds" type="number" min="30" max="3600" step="1" required><em>秒</em></span><small class="field-help">达到限制后立即重置批次计数，继续相同槽位与任务</small><small class="field-error" data-error-for="recoveryMaxSeconds"></small></label>
                   <label class="field"><span>每分钟最大启动数</span><span class="unit-input"><input name="maxWorkerStartsPerMinute" type="number" min="1" max="600" step="1" required><em>个</em></span><small class="field-error" data-error-for="maxWorkerStartsPerMinute"></small></label>
                   <label class="field"><span>启动错峰下限</span><span class="unit-input"><input name="workerStaggerMinSeconds" type="number" min="0" max="60" step="1" required><em>秒</em></span><small class="field-error" data-error-for="workerStaggerMinSeconds"></small></label>
                   <label class="field"><span>启动错峰上限</span><span class="unit-input"><input name="workerStaggerMaxSeconds" type="number" min="0" max="60" step="1" required><em>秒</em></span><small class="field-error" data-error-for="workerStaggerMaxSeconds"></small></label>
@@ -222,21 +219,21 @@
                     <label class="switch"><input name="avoidTodaySuccessfulTasks" type="checkbox"><span></span><em id="avoid-today-label">开启</em></label>
                   </div>
                 </div>
-
-                <div class="policy-heading"><h3>错误处理策略</h3><p>补位会维持并发上限；暂停会取消当前进程并随机等待；停止会结束定时服务。</p></div>
-                <div class="policy-list">
-                  <div class="policy-row"><div><strong>网络连接错误</strong><small>连接重置、拒绝或 DNS 异常</small></div><div class="segmented-control compact" role="radiogroup" aria-label="网络连接错误处理" data-action-group="networkErrorAction"></div></div>
-                  <div class="policy-row"><div><strong>调用超时</strong><small>单个 Codex 超过调用时限</small></div><div class="segmented-control compact" role="radiogroup" aria-label="调用超时处理" data-action-group="timeoutErrorAction"></div></div>
-                  <div class="policy-row"><div><strong>服务端错误</strong><small>HTTP 5xx 响应</small></div><div class="segmented-control compact" role="radiogroup" aria-label="服务端错误处理" data-action-group="serverErrorAction"></div></div>
-                  <div class="policy-row"><div><strong>内容不合格</strong><small>空内容、超长或拒绝式回答</small></div><div class="segmented-control compact" role="radiogroup" aria-label="内容不合格处理" data-action-group="invalidContentAction"></div></div>
-                  <div class="policy-row"><div><strong>内容重复</strong><small>命中最近内容去重范围</small></div><div class="segmented-control compact" role="radiogroup" aria-label="内容重复处理" data-action-group="duplicateContentAction"></div></div>
-                  <div class="policy-row"><div><strong>未知错误</strong><small>无法归入已知类别的异常</small></div><div class="segmented-control compact" role="radiogroup" aria-label="未知错误处理" data-action-group="unknownErrorAction"></div></div>
-                  <div class="policy-row locked"><div><strong>429 请求限流</strong><small>停止扩容并按限流等待</small></div><span><i data-lucide="lock-keyhole"></i>限流暂停</span></div>
-                  <div class="policy-row locked"><div><strong>中转站拒绝客户端</strong><small>识别“This channel does not allow the current client”</small></div><span><i data-lucide="lock-keyhole"></i>停止当前账户</span></div>
-                  <div class="policy-row locked"><div><strong>401 / 403 认证失败</strong><small>避免无效凭据持续请求</small></div><span><i data-lucide="lock-keyhole"></i>停止当前账户</span></div>
-                  <div class="policy-row locked"><div><strong>配置、权限或写入错误</strong><small>需要人工检查本机环境</small></div><span><i data-lucide="lock-keyhole"></i>停止当前账户</span></div>
-                </div>
               </fieldset>
+
+                <div class="policy-heading"><h3>错误暂停策略</h3><p>默认关闭暂停，错误会立即继续；开启后按每行设置的固定秒数等待，不使用指数退避或随机扩大。</p></div>
+                <div class="policy-list">
+                  <div class="policy-row"><div><strong>网络连接错误</strong><small>连接重置、拒绝或 DNS 异常</small></div><div class="policy-controls"><label class="switch"><input name="networkErrorPauseEnabled" type="checkbox"><span></span><em data-pause-label="networkErrorPauseEnabled">关闭</em></label><span class="unit-input"><input name="networkErrorPauseSeconds" type="number" min="0" max="86400" step="1" required><em>秒</em></span></div></div>
+                  <div class="policy-row"><div><strong>调用超时</strong><small>单个 Codex 超过调用时限</small></div><div class="policy-controls"><label class="switch"><input name="timeoutErrorPauseEnabled" type="checkbox"><span></span><em data-pause-label="timeoutErrorPauseEnabled">关闭</em></label><span class="unit-input"><input name="timeoutErrorPauseSeconds" type="number" min="0" max="86400" step="1" required><em>秒</em></span></div></div>
+                  <div class="policy-row"><div><strong>服务端错误</strong><small>HTTP 5xx 或上游模型负载达到上限</small></div><div class="policy-controls"><label class="switch"><input name="serverErrorPauseEnabled" type="checkbox"><span></span><em data-pause-label="serverErrorPauseEnabled">关闭</em></label><span class="unit-input"><input name="serverErrorPauseSeconds" type="number" min="0" max="86400" step="1" required><em>秒</em></span></div></div>
+                  <div class="policy-row"><div><strong>内容不合格</strong><small>空内容、超长或拒绝式回答</small></div><div class="policy-controls"><label class="switch"><input name="invalidContentPauseEnabled" type="checkbox"><span></span><em data-pause-label="invalidContentPauseEnabled">关闭</em></label><span class="unit-input"><input name="invalidContentPauseSeconds" type="number" min="0" max="86400" step="1" required><em>秒</em></span></div></div>
+                  <div class="policy-row"><div><strong>内容重复</strong><small>命中最近内容去重范围</small></div><div class="policy-controls"><label class="switch"><input name="duplicateContentPauseEnabled" type="checkbox"><span></span><em data-pause-label="duplicateContentPauseEnabled">关闭</em></label><span class="unit-input"><input name="duplicateContentPauseSeconds" type="number" min="0" max="86400" step="1" required><em>秒</em></span></div></div>
+                  <div class="policy-row"><div><strong>未知错误</strong><small>无法归入已知类别的异常</small></div><div class="policy-controls"><label class="switch"><input name="unknownErrorPauseEnabled" type="checkbox"><span></span><em data-pause-label="unknownErrorPauseEnabled">关闭</em></label><span class="unit-input"><input name="unknownErrorPauseSeconds" type="number" min="0" max="86400" step="1" required><em>秒</em></span></div></div>
+                  <div class="policy-row"><div><strong>429 请求限流</strong><small>HTTP 429 或中转站限流响应</small></div><div class="policy-controls"><label class="switch"><input name="rateLimitErrorPauseEnabled" type="checkbox"><span></span><em data-pause-label="rateLimitErrorPauseEnabled">关闭</em></label><span class="unit-input"><input name="rateLimitErrorPauseSeconds" type="number" min="0" max="86400" step="1" required><em>秒</em></span></div></div>
+                  <div class="policy-row"><div><strong>中转站拒绝客户端</strong><small>识别“This channel does not allow the current client”</small></div><div class="policy-controls"><label class="switch"><input name="clientForbiddenErrorPauseEnabled" type="checkbox"><span></span><em data-pause-label="clientForbiddenErrorPauseEnabled">关闭</em></label><span class="unit-input"><input name="clientForbiddenErrorPauseSeconds" type="number" min="0" max="86400" step="1" required><em>秒</em></span></div></div>
+                  <div class="policy-row"><div><strong>401 / 403 认证失败</strong><small>无效 API Key、未登录或权限拒绝</small></div><div class="policy-controls"><label class="switch"><input name="authErrorPauseEnabled" type="checkbox"><span></span><em data-pause-label="authErrorPauseEnabled">关闭</em></label><span class="unit-input"><input name="authErrorPauseSeconds" type="number" min="0" max="86400" step="1" required><em>秒</em></span></div></div>
+                  <div class="policy-row"><div><strong>配置、权限或写入错误</strong><small>tmux、路径、会话校验、SQLite 或本机进程错误</small></div><div class="policy-controls"><label class="switch"><input name="localErrorPauseEnabled" type="checkbox"><span></span><em data-pause-label="localErrorPauseEnabled">关闭</em></label><span class="unit-input"><input name="localErrorPauseSeconds" type="number" min="0" max="86400" step="1" required><em>秒</em></span></div></div>
+                </div>
             </section>
           </form>
         </section>
@@ -261,7 +258,7 @@
 
         <section id="page-history" class="page" aria-labelledby="page-title">
           <div class="page-intro">
-            <div><p>按账户查看和管理生成结果，删除的记录会在回收站保留 30 天。</p><span id="history-total" class="muted-text">-- 条记录</span></div>
+            <div><p>按账户查看和管理生成结果；记录时间统一按北京时间 UTC+8 显示，删除的记录在回收站保留 30 天后自动清理。</p><span id="history-total" class="muted-text">-- 条记录</span></div>
             <div class="view-switch" role="group" aria-label="记录状态">
               <button class="active" type="button" data-history-view="active"><i data-lucide="list-checks"></i><span>有效记录</span></button>
               <button type="button" data-history-view="trash"><i data-lucide="trash-2"></i><span>回收站</span></button>
@@ -275,8 +272,13 @@
             <button id="reset-history" class="text-button align-end" type="button">重置</button>
           </form>
           <div id="history-selection-bar" class="selection-bar" hidden>
-            <span id="history-selection-count">已选择 0 条</span>
-            <button id="delete-selected-history" class="button danger-quiet compact" type="button"><i data-lucide="trash-2"></i><span>移入回收站</span></button>
+            <label class="history-select-all-control"><input id="history-select-all" type="checkbox"><span id="history-select-all-label">全选全部结果</span></label>
+            <span id="history-selection-count" aria-live="polite">已选择 0 条</span>
+            <div class="history-selection-actions">
+              <button id="restore-selected-history" class="button secondary compact" type="button" hidden><i data-lucide="rotate-ccw"></i><span>批量恢复</span></button>
+              <button id="delete-selected-history" class="button danger-quiet compact" type="button"><i data-lucide="trash-2"></i><span>移入回收站</span></button>
+              <button id="purge-selected-history" class="button danger-quiet compact" type="button" hidden><i data-lucide="trash-2"></i><span>批量永久删除</span></button>
+            </div>
           </div>
           <div id="history-list" class="history-list"><p class="empty-state">正在加载生成记录</p></div>
           <div class="pagination">
@@ -383,7 +385,7 @@
 
         <section id="page-logs" class="page" aria-labelledby="page-title">
           <div class="page-intro">
-            <div><p>按账户查看运行日志、轮转文件并执行下载或清理。</p><span id="logs-updated" class="muted-text">尚未刷新</span></div>
+            <div><p>按账户查看运行日志、轮转文件并执行下载或清理。面板时间按北京时间 UTC+8 显示。</p><span id="logs-updated" class="muted-text">尚未刷新</span></div>
             <button id="refresh-logs" class="button secondary" type="button"><i data-lucide="refresh-cw"></i><span>刷新日志</span></button>
           </div>
           <div class="log-toolbar">

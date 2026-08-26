@@ -190,15 +190,14 @@ CONFIG_FILE=/root/codex-poem.env /root/codex_poem_daemon.sh --check-config
 | `MIN_WAIT_SECONDS` | 两次成功任务之间的最短随机间隔 |
 | `MAX_WAIT_SECONDS` | 两次成功任务之间的最长随机间隔 |
 | `START_JITTER_MAX_SECONDS` | 每个时间段开始后的随机延迟上限 |
-| `ERROR_WAIT_SECONDS` | 失败后的基础等待时间，连续失败时指数退避 |
 | `MAX_GENERATION_ATTEMPTS` | 单轮任务的最大生成次数 |
 | `CODEX_TIMEOUT_SECONDS` | 单次 Codex 调用超时 |
 | `RECENT_DEDUP_COUNT` | 去重时检查的最近历史条数 |
 | `MAX_OUTPUT_CHARS` | 单条内容的最大字符数 |
 
-并发恢复默认关闭。启用后，新一轮生成先在隔离的 tmux PTY 中运行一个交互式 `codex` TUI；不会调用 `codex exec`，也不会伪造客户端标识。每个权限为 0700 的槽位工作目录通过一次性 Codex profile 标记为 trusted，TUI 结束后立即删除该 profile，项目不会改写用户的全局 Codex 信任配置。发生可恢复错误后，调度器锁存恢复模式并补齐固定槽位。每个槽位绑定一个任务和一个 Codex 会话 UUID，后续失败或超时通过 `codex resume` 重启同一会话，不会重新抽取任务。服务重启或时间窗切换后仍直接恢复这批并发槽位，只有成功提交内容后，下一轮才重新从单进程开始。
+并发恢复默认关闭。启用后，新一轮生成先在隔离的 tmux PTY 中运行一个交互式 `codex` TUI；不会调用 `codex exec`，也不会伪造客户端标识。每个权限为 0700 的槽位工作目录通过一次性 Codex profile 标记为 trusted，TUI 结束后立即删除该 profile，项目不会改写用户的全局 Codex 信任配置。发生错误后，调度器锁存恢复模式并补齐固定槽位。每个槽位绑定一个任务和一个 Codex 会话 UUID，后续失败或超时通过 `codex resume` 重启同一会话，不会重新抽取任务。服务重启或时间窗切换后仍直接恢复这批并发槽位，只有成功提交内容后，下一轮才重新从单进程开始。
 
-第一个通过格式与去重检查的结果胜出，其余 TUI 进程会被终止。结果写入历史后，调度器只按本轮记录的 UUID 删除自己创建的会话。单批达到启动数或时长限制后，会在配置区间内随机暂停，再继续同一批槽位、任务和会话；恢复模式不使用串行模式的指数退避。
+第一个通过格式与去重检查的结果胜出，其余 TUI 进程会被终止。结果写入历史后，调度器只按本轮记录的 UUID 删除自己创建的会话。单批达到启动数或时长限制后立即重置批次计数，继续同一批槽位、任务和会话，不会因为批次限制增加随机暂停。
 
 | 参数 | 说明 |
 | --- | --- |
@@ -206,18 +205,17 @@ CONFIG_FILE=/root/codex-poem.env /root/codex_poem_daemon.sh --check-config
 | `RECOVERY_CONCURRENCY` | 恢复期间最多同时运行的 Codex 进程数 |
 | `RECOVERY_MAX_LAUNCHES` | 单批最多启动的 TUI 进程总数，成功、失败和超时都计数 |
 | `RECOVERY_MAX_SECONDS` | 单批恢复的最长秒数 |
-| `RECOVERY_PAUSE_MIN_SECONDS` / `RECOVERY_PAUSE_MAX_SECONDS` | 达到恢复限制后的随机暂停范围 |
 | `WORKER_STAGGER_MIN_SECONDS` / `WORKER_STAGGER_MAX_SECONDS` | 相邻进程启动的随机错峰范围 |
 | `MAX_WORKER_STARTS_PER_MINUTE` | 每分钟允许启动的最大进程数 |
 | `RECOVERY_TASK_MODE` | `distinct` 为并发任务互不相同，`same` 为使用同一任务 |
-| `*_ERROR_ACTION` | 对应错误使用 `refill`、`pause` 或 `stop` |
+| `*_ERROR_PAUSE_ENABLED` / `*_ERROR_PAUSE_SECONDS` | 每类错误独立控制是否固定暂停以及暂停秒数；关闭时立即继续 |
 | `RECOVERY_STATE_FILE` | 固定槽位、任务、会话 UUID 和锁存状态的持久化文件 |
 | `TUI_RUNNER` | 串行与并发模式共用的真实 Codex TUI 适配器 |
 | `CODEX_TUI_WORK_DIR` | 调度器创建的隔离 TUI 工作目录 |
 | `CODEX_SESSIONS_DIR` | Codex CLI 会话日志目录 |
-| `RATE_LIMIT_PAUSE_MIN_SECONDS` / `RATE_LIMIT_PAUSE_MAX_SECONDS` | 429 限流的强制暂停范围 |
+| `ERROR_WAIT_SECONDS`、`RECOVERY_PAUSE_*`、`RATE_LIMIT_PAUSE_*` | 历史兼容字段，当前不会触发退避或随机错误暂停 |
 
-网络、超时、5xx、无效内容、重复内容和未知错误可在面板中分别选择“补位”“暂停”或“停止”。429 固定为限流暂停；认证失败、本机错误以及中转站返回 `This channel does not allow the current client` 时固定停止，避免持续消耗账号。
+网络、超时、5xx、无效内容、重复内容、未知错误、429 限流、认证失败、中转站客户端拒绝和本机错误都可在面板中分别设置“暂停开关”和“暂停秒数”。默认全部关闭，错误会立即结束失败进程并继续补位或重试；打开某类开关后才会按该类固定秒数暂停。任何上游错误都不会自动停止账户守护进程，只有人工停止服务或本机无法启动守护进程时才会停止。
 
 Web 服务参数位于 `deploy/codex-poem-web.service`。默认监听 `0.0.0.0:443`，证书、私钥和登录文件分别位于项目的 `certs/` 与 `data/` 目录。修改端口或路径后执行：
 

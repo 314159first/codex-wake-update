@@ -21,11 +21,24 @@ test('frontend literal id references exist and account data controls have stable
   for (const required of [
     'api-account-detail', 'detail-account-actions', 'account-runtime-workers',
     'history-account', 'history-edit-dialog', 'history-selection-bar',
+    'history-select-all', 'restore-selected-history', 'purge-selected-history',
     'log-account', 'log-file', 'log-actions', 'legacy-account-banner',
     'manage-accounts', 'pool-account-count', 'pool-running-count', 'pool-failed-count'
   ]) assert.ok(htmlIds.includes(required), `missing required frontend target: ${required}`);
 
   for (const endpoint of [
-    '/api/legacy-account/import', '/history-trash', '/logs/files', '/logs/download', '/history/batch-delete'
+    '/api/legacy-account/import', '/history-trash', '/logs/files', '/logs/download',
+    '/history/'
   ]) assert.match(script, new RegExp(endpoint.replaceAll('/', '\\/'), 'u'));
+
+  assert.match(script, /function selectAllHistoryResults/u);
+  assert.match(script, /全选全部结果/u);
+  assert.match(script, /executeHistoryBatches\(batches, 'batch-delete', 'POST'\)/u);
+  assert.match(script, /endpoint: 'batch-restore', method: 'POST'/u);
+  assert.match(script, /endpoint: 'batch-purge', method: 'DELETE'/u);
+  assert.match(script, /function formatShanghaiLogTimestamp/u);
+  assert.match(script, /timeZone: 'Asia\/Shanghai'/u);
+  assert.match(script, /function splitLogLine/u);
+  assert.match(html, /记录时间统一按北京时间 UTC\+8 显示/u);
+  assert.match(html, /面板时间按北京时间 UTC\+8 显示/u);
 });

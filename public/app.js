@@ -17,6 +17,12 @@
     historyItems: [],
     historyView: 'active',
     historySelection: new Set(),
+    historySelectionScope: '',
+    historySelectionRequestId: 0,
+    historySelectionLoading: false,
+    historySelectionProgress: 0,
+    historySelectionAll: false,
+    historyRequestId: 0,
     detailHistoryItems: [],
     logText: '',
     logEntries: [],
@@ -57,16 +63,17 @@
     generating: '正在生成',
     primary_probe: '单进程探测',
     recovery_pool: '并发恢复中',
-    recovery_pause: '随机暂停',
+    recovery_pause: '批次计数重置',
+    error_pause: '错误暂停',
     rate_limit_wait: '限流等待',
     rate_limit_pause: '限流暂停',
     winner_pending: '结果待提交',
-    client_blocked: '客户端被拒绝',
-    auth_failure: '认证失败',
-    retry_wait: '等待重试',
-    error_wait: '异常退避',
-    circuit_open: '认证已熔断',
-    policy_stopped: '策略已停止',
+    client_blocked: '客户端拒绝，继续重试',
+    auth_failure: '认证错误，继续重试',
+    retry_wait: '继续重试',
+    error_wait: '继续重试',
+    circuit_open: '认证错误，继续重试',
+    policy_stopped: '错误重试中',
     pool_running: '账户池运行中',
     pool_recovering: '账户池恢复中',
     pool_degraded: '部分账户异常',
@@ -75,10 +82,17 @@
     running: '运行中'
   };
 
-  const errorActionOptions = [
-    ['refill', '补位'],
-    ['pause', '暂停'],
-    ['stop', '停止']
+  const errorPauseFields = [
+    ['networkErrorPauseEnabled', 'networkErrorPauseSeconds'],
+    ['timeoutErrorPauseEnabled', 'timeoutErrorPauseSeconds'],
+    ['serverErrorPauseEnabled', 'serverErrorPauseSeconds'],
+    ['invalidContentPauseEnabled', 'invalidContentPauseSeconds'],
+    ['duplicateContentPauseEnabled', 'duplicateContentPauseSeconds'],
+    ['unknownErrorPauseEnabled', 'unknownErrorPauseSeconds'],
+    ['rateLimitErrorPauseEnabled', 'rateLimitErrorPauseSeconds'],
+    ['clientForbiddenErrorPauseEnabled', 'clientForbiddenErrorPauseSeconds'],
+    ['authErrorPauseEnabled', 'authErrorPauseSeconds'],
+    ['localErrorPauseEnabled', 'localErrorPauseSeconds']
   ];
 
   function refreshIcons() {
@@ -203,11 +217,44 @@
 
   function formatFullDateTime(value, empty = '--') {
     if (value === null || value === undefined || value === '') return empty;
-    const date = new Date(typeof value === 'number' && value < 1e12 ? value * 1000 : value);
+    const normalized = typeof value === 'number' && value < 1e12 ? value * 1000 : value;
+    const date = new Date(normalized);
     if (Number.isNaN(date.getTime())) return String(value);
-    return new Intl.DateTimeFormat('zh-CN', {
-      timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
-    }).format(date);
+    // Keep history timestamps identical to the log viewer: YYYY-MM-DD HH:mm:ss in Beijing time.
+    return formatShanghaiLogTimestamp(date) || String(value);
+  }
+
+  function formatShanghaiLogTimestamp(value) {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return null;
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+    }).formatToParts(date);
+    const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+    return `${values.year}-${values.month}-${values.day} ${values.hour}:${values.minute}:${values.second}`;
+  }
+
+  function splitLogLine(line) {
+    const timestamp = '(?<timestamp>\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,9})?(?:Z|[+-]\\d{2}:?\\d{2}))';
+    const recovery = new RegExp(`^\\[(?<source>[^\\]\\r\\n]+?)\\s+${timestamp}\\]\\s*(?<message>.*)$`, 'u').exec(line);
+    const bracketed = recovery ? null : new RegExp(`^\\[${timestamp}\\]\\s*(?<message>.*)$`, 'u').exec(line);
+    const plain = recovery || bracketed ? null : new RegExp(`^${timestamp}\\s*(?<message>.*)$`, 'u').exec(line);
+    const matched = recovery || bracketed || plain;
+    if (matched) {
+      const rawTimestamp = matched.groups.timestamp;
+      return {
+        timestamp: formatShanghaiLogTimestamp(rawTimestamp) || rawTimestamp,
+        rawTimestamp,
+        message: `${recovery ? `[${matched.groups.source}] ` : ''}${matched.groups.message}`.trim()
+      };
+    }
+    const firstSpace = line.indexOf(' ');
+    return {
+      timestamp: firstSpace > 0 ? line.slice(0, firstSpace) : '',
+      rawTimestamp: '',
+      message: firstSpace > 0 ? line.slice(firstSpace + 1) : line
+    };
   }
 
   function formatRelative(value) {
@@ -378,7 +425,7 @@
   function phaseFromStatus(data) {
     const active = data.ActiveState === 'active';
     const daemonPhase = data.daemon && (data.daemon.phase || data.daemon.state);
-    if (['circuit_open', 'policy_stopped', 'client_blocked', 'pool_error'].includes(daemonPhase)) return daemonPhase;
+    if (daemonPhase === 'pool_error') return daemonPhase;
     if (!active) return data.ActiveState === 'failed' ? 'error' : 'stopped';
     return daemonPhase || 'running';
   }
@@ -429,8 +476,8 @@
     const poolMode = data.mode === 'account-pool';
     const pool = data.pool || {};
     const active = data.activeState === 'active';
-    const failed = Number(pool.failedCount || 0) > 0 || data.activeState === 'failed' || ['error', 'circuit_open', 'policy_stopped', 'client_blocked', 'pool_error', 'pool_degraded'].includes(data.phase);
-    const warning = !failed && (Number(pool.warningCount || 0) > 0 || ['retry_wait', 'error_wait', 'recovery_pause', 'rate_limit_wait', 'rate_limit_pause', 'pool_recovering'].includes(data.phase));
+    const failed = Number(pool.failedCount || 0) > 0 || data.activeState === 'failed' || ['error', 'pool_error'].includes(data.phase);
+    const warning = !failed && (Number(pool.warningCount || 0) > 0 || ['retry_wait', 'error_wait', 'recovery_pause', 'error_pause', 'rate_limit_wait', 'rate_limit_pause', 'pool_recovering', 'pool_degraded', 'circuit_open', 'policy_stopped', 'client_blocked', 'auth_failure'].includes(data.phase));
     const phaseLabel = phaseLabels[data.phase] || (active ? '运行中' : '已停止');
     $('#service-title').textContent = phaseLabel;
     $('#service-badge').textContent = failed ? '需要处理' : warning ? '自动恢复中' : active ? '运行中' : poolMode ? '已停止' : '待导入';
@@ -663,8 +710,8 @@
   function accountPhase(account) {
     const runtime = account.runtime;
     const active = runtime.activeState === 'active';
-    const failed = runtime.activeState === 'failed' || ['error', 'circuit_open', 'policy_stopped', 'client_blocked'].includes(runtime.phase);
-    const warning = !failed && ['retry_wait', 'error_wait', 'recovery_pause', 'rate_limit_wait', 'rate_limit_pause'].includes(runtime.phase);
+    const failed = runtime.activeState === 'failed' || ['error', 'pool_error'].includes(runtime.phase);
+    const warning = !failed && ['retry_wait', 'error_wait', 'recovery_pause', 'error_pause', 'rate_limit_wait', 'rate_limit_pause', 'circuit_open', 'policy_stopped', 'client_blocked', 'auth_failure'].includes(runtime.phase);
     return {
       active,
       failed,
@@ -1247,21 +1294,15 @@
     }
   }
 
-  function renderPolicyControls() {
-    $$('[data-action-group]').forEach((group) => {
-      if (group.childElementCount) return;
-      const name = group.dataset.actionGroup;
-      errorActionOptions.forEach(([value, labelText]) => {
-        const label = document.createElement('label');
-        const input = document.createElement('input');
-        input.type = 'radio';
-        input.name = name;
-        input.value = value;
-        const text = document.createElement('span');
-        text.textContent = labelText;
-        label.append(input, text);
-        group.append(label);
-      });
+  function syncErrorPauseControls() {
+    const form = $('#config-form');
+    errorPauseFields.forEach(([enabledName, secondsName]) => {
+      const enabled = form.elements[enabledName];
+      const seconds = form.elements[secondsName];
+      const label = document.querySelector(`[data-pause-label="${enabledName}"]`);
+      if (!enabled || !seconds) return;
+      seconds.disabled = !enabled.checked;
+      if (label) label.textContent = enabled.checked ? '开启' : '关闭';
     });
   }
 
@@ -1271,16 +1312,15 @@
     $('#recovery-fields').disabled = !enabled;
     $('#recovery-enabled-label').textContent = enabled ? '开启' : '关闭';
     $('#avoid-today-label').textContent = form.elements.avoidTodaySuccessfulTasks.checked ? '开启' : '关闭';
+    syncErrorPauseControls();
   }
 
   function renderConfig() {
     if (!state.config) return;
     const form = $('#config-form');
-    renderPolicyControls();
     form.elements.minWaitMinutes.value = secondsToMinutes(state.config.minWaitSeconds);
     form.elements.maxWaitMinutes.value = secondsToMinutes(state.config.maxWaitSeconds);
     form.elements.startJitterMinutes.value = secondsToMinutes(state.config.startJitterMaxSeconds);
-    form.elements.errorWaitSeconds.value = state.config.errorWaitSeconds;
     form.elements.maxAttempts.value = state.config.maxGenerationAttempts;
     form.elements.timeoutSeconds.value = state.config.codexTimeoutSeconds;
     form.elements.dedupCount.value = state.config.recentDedupCount;
@@ -1289,19 +1329,15 @@
     form.elements.recoveryConcurrency.value = state.config.recoveryConcurrency;
     form.elements.recoveryMaxLaunches.value = state.config.recoveryMaxLaunches;
     form.elements.recoveryMaxSeconds.value = state.config.recoveryMaxSeconds;
-    form.elements.recoveryPauseMinSeconds.value = state.config.recoveryPauseMinSeconds;
-    form.elements.recoveryPauseMaxSeconds.value = state.config.recoveryPauseMaxSeconds;
     form.elements.workerStaggerMinSeconds.value = state.config.workerStaggerMinSeconds;
     form.elements.workerStaggerMaxSeconds.value = state.config.workerStaggerMaxSeconds;
     form.elements.maxWorkerStartsPerMinute.value = state.config.maxWorkerStartsPerMinute;
     form.elements.recoveryTaskMode.value = state.config.recoveryTaskMode;
     form.elements.avoidTodaySuccessfulTasks.checked = state.config.avoidTodaySuccessfulTasks;
-    form.elements.networkErrorAction.value = state.config.networkErrorAction;
-    form.elements.timeoutErrorAction.value = state.config.timeoutErrorAction;
-    form.elements.serverErrorAction.value = state.config.serverErrorAction;
-    form.elements.invalidContentAction.value = state.config.invalidContentAction;
-    form.elements.duplicateContentAction.value = state.config.duplicateContentAction;
-    form.elements.unknownErrorAction.value = state.config.unknownErrorAction;
+    errorPauseFields.forEach(([enabledName, secondsName]) => {
+      form.elements[enabledName].checked = Boolean(state.config[enabledName]);
+      form.elements[secondsName].value = Number(state.config[secondsName] || 0);
+    });
     syncRecoveryControls();
     renderWindowsEditor();
     updateConfigDirty();
@@ -1376,7 +1412,6 @@
     state.config.minWaitSeconds = toSeconds('minWaitMinutes');
     state.config.maxWaitSeconds = toSeconds('maxWaitMinutes');
     state.config.startJitterMaxSeconds = toSeconds('startJitterMinutes');
-    state.config.errorWaitSeconds = Number(form.elements.errorWaitSeconds.value);
     state.config.maxGenerationAttempts = Number(form.elements.maxAttempts.value);
     state.config.codexTimeoutSeconds = Number(form.elements.timeoutSeconds.value);
     state.config.recentDedupCount = Number(form.elements.dedupCount.value);
@@ -1385,19 +1420,15 @@
     state.config.recoveryConcurrency = Number(form.elements.recoveryConcurrency.value);
     state.config.recoveryMaxLaunches = Number(form.elements.recoveryMaxLaunches.value);
     state.config.recoveryMaxSeconds = Number(form.elements.recoveryMaxSeconds.value);
-    state.config.recoveryPauseMinSeconds = Number(form.elements.recoveryPauseMinSeconds.value);
-    state.config.recoveryPauseMaxSeconds = Number(form.elements.recoveryPauseMaxSeconds.value);
     state.config.workerStaggerMinSeconds = Number(form.elements.workerStaggerMinSeconds.value);
     state.config.workerStaggerMaxSeconds = Number(form.elements.workerStaggerMaxSeconds.value);
     state.config.maxWorkerStartsPerMinute = Number(form.elements.maxWorkerStartsPerMinute.value);
     state.config.recoveryTaskMode = form.elements.recoveryTaskMode.value;
     state.config.avoidTodaySuccessfulTasks = form.elements.avoidTodaySuccessfulTasks.checked;
-    state.config.networkErrorAction = form.elements.networkErrorAction.value;
-    state.config.timeoutErrorAction = form.elements.timeoutErrorAction.value;
-    state.config.serverErrorAction = form.elements.serverErrorAction.value;
-    state.config.invalidContentAction = form.elements.invalidContentAction.value;
-    state.config.duplicateContentAction = form.elements.duplicateContentAction.value;
-    state.config.unknownErrorAction = form.elements.unknownErrorAction.value;
+    errorPauseFields.forEach(([enabledName, secondsName]) => {
+      state.config[enabledName] = form.elements[enabledName].checked;
+      state.config[secondsName] = Number(form.elements[secondsName].value);
+    });
     $$('[data-window-index]', form).forEach((input) => {
       const index = Number(input.dataset.windowIndex);
       if (state.config.windows[index]) state.config.windows[index][input.dataset.windowKey] = input.value;
@@ -1411,7 +1442,6 @@
       minWaitSeconds: config.minWaitSeconds,
       maxWaitSeconds: config.maxWaitSeconds,
       startJitterMaxSeconds: config.startJitterMaxSeconds,
-      errorWaitSeconds: config.errorWaitSeconds,
       maxGenerationAttempts: config.maxGenerationAttempts,
       codexTimeoutSeconds: config.codexTimeoutSeconds,
       recentDedupCount: config.recentDedupCount,
@@ -1420,19 +1450,14 @@
       recoveryConcurrency: config.recoveryConcurrency,
       recoveryMaxLaunches: config.recoveryMaxLaunches,
       recoveryMaxSeconds: config.recoveryMaxSeconds,
-      recoveryPauseMinSeconds: config.recoveryPauseMinSeconds,
-      recoveryPauseMaxSeconds: config.recoveryPauseMaxSeconds,
       workerStaggerMinSeconds: config.workerStaggerMinSeconds,
       workerStaggerMaxSeconds: config.workerStaggerMaxSeconds,
       maxWorkerStartsPerMinute: config.maxWorkerStartsPerMinute,
       recoveryTaskMode: config.recoveryTaskMode,
       avoidTodaySuccessfulTasks: config.avoidTodaySuccessfulTasks,
-      networkErrorAction: config.networkErrorAction,
-      timeoutErrorAction: config.timeoutErrorAction,
-      serverErrorAction: config.serverErrorAction,
-      invalidContentAction: config.invalidContentAction,
-      duplicateContentAction: config.duplicateContentAction,
-      unknownErrorAction: config.unknownErrorAction,
+      ...Object.fromEntries(errorPauseFields.flatMap(([enabledName, secondsName]) => [
+        [enabledName, config[enabledName]], [secondsName, config[secondsName]]
+      ])),
       windows: config.windows
     });
   }
@@ -1480,7 +1505,6 @@
       valid = false;
     }
     integer('startJitterMinutes', config.startJitterMaxSeconds, 0, 86400, '请输入 0 至 24 小时之间的时长');
-    integer('errorWaitSeconds', config.errorWaitSeconds, 1, 3600, '请输入 1 至 3600 的整数');
     integer('maxAttempts', config.maxGenerationAttempts, 1, 20, '请输入 1 至 20 的整数');
     integer('timeoutSeconds', config.codexTimeoutSeconds, 1, 3600, '请输入 1 至 3600 的整数');
     integer('dedupCount', config.recentDedupCount, 1, 10000, '请输入 1 至 10000 的整数');
@@ -1488,15 +1512,9 @@
     integer('recoveryConcurrency', config.recoveryConcurrency, 1, 10, '请输入 1 至 10 的整数');
     integer('recoveryMaxLaunches', config.recoveryMaxLaunches, 1, 100, '请输入 1 至 100 的整数');
     integer('recoveryMaxSeconds', config.recoveryMaxSeconds, 30, 3600, '请输入 30 至 3600 的整数');
-    integer('recoveryPauseMinSeconds', config.recoveryPauseMinSeconds, 1, 3600, '请输入 1 至 3600 的整数');
-    integer('recoveryPauseMaxSeconds', config.recoveryPauseMaxSeconds, 1, 3600, '请输入 1 至 3600 的整数');
     integer('workerStaggerMinSeconds', config.workerStaggerMinSeconds, 0, 60, '请输入 0 至 60 的整数');
     integer('workerStaggerMaxSeconds', config.workerStaggerMaxSeconds, 0, 60, '请输入 0 至 60 的整数');
     integer('maxWorkerStartsPerMinute', config.maxWorkerStartsPerMinute, 1, 600, '请输入 1 至 600 的整数');
-    if (config.recoveryPauseMinSeconds > config.recoveryPauseMaxSeconds) {
-      fieldError('recoveryPauseMaxSeconds', '随机暂停上限不能短于下限', $('#config-form'));
-      valid = false;
-    }
     if (config.workerStaggerMinSeconds > config.workerStaggerMaxSeconds) {
       fieldError('workerStaggerMaxSeconds', '启动错峰上限不能短于下限', $('#config-form'));
       valid = false;
@@ -1515,9 +1533,11 @@
         valid = false;
       }
     }
-    const actionValues = ['refill', 'pause', 'stop'];
-    const actionFields = ['networkErrorAction', 'timeoutErrorAction', 'serverErrorAction', 'invalidContentAction', 'duplicateContentAction', 'unknownErrorAction'];
-    if (!['distinct', 'same'].includes(config.recoveryTaskMode) || actionFields.some((key) => !actionValues.includes(config[key]))) valid = false;
+    errorPauseFields.forEach(([enabledName, secondsName]) => {
+      if (typeof config[enabledName] !== 'boolean') valid = false;
+      integer(secondsName, config[secondsName], 0, 86400, '请输入 0 至 86400 的整数');
+    });
+    if (!['distinct', 'same'].includes(config.recoveryTaskMode)) valid = false;
 
     if (!Array.isArray(config.windows) || config.windows.length < 1 || config.windows.length > 8) {
       $('[data-error-for="windows"]').textContent = '时间段数量必须为 1 至 8 个';
@@ -1786,38 +1806,91 @@
     }
   }
 
-  async function loadHistory(reset = false) {
-    if (reset) state.historyOffset = 0;
-    const list = $('#history-list');
-    const loading = document.createElement('p');
-    loading.className = 'empty-state';
-    loading.textContent = '正在加载生成记录';
-    list.replaceChildren(loading);
+  function historyFilterScope() {
+    return JSON.stringify({
+      view: state.historyView,
+      accountId: $('#history-account').value || 'all',
+      date: $('#history-date').value || '',
+      task: $('#history-query').value.trim()
+    });
+  }
+
+  function historyRequest({ offset = state.historyOffset, limit = state.historyLimit } = {}) {
     const accountId = $('#history-account').value || 'all';
-    const params = new URLSearchParams({ offset: String(state.historyOffset), limit: String(state.historyLimit) });
+    const params = new URLSearchParams({ offset: String(offset), limit: String(limit) });
     const date = $('#history-date').value;
     const task = $('#history-query').value.trim();
     if (date) params.set('date', date);
     if (task) params.set('task', task);
+    if (state.historyView === 'trash') {
+      if (accountId === 'all') throw new Error('请先选择一个账户再查看回收站');
+      return { endpoint: `/api/accounts/${accountId}/history-trash?${params.toString()}`, scope: historyFilterScope() };
+    }
+    params.set('accountId', accountId);
+    return { endpoint: `/api/history?${params.toString()}`, scope: historyFilterScope() };
+  }
+
+  function clearHistorySelection(scope = '') {
+    state.historySelection.clear();
+    state.historySelectionScope = scope;
+    state.historySelectionAll = false;
+    state.historySelectionLoading = false;
+    state.historySelectionProgress = 0;
+    state.historySelectionRequestId += 1;
+  }
+
+  function ensureHistorySelectionScope(scope) {
+    if (state.historySelectionScope !== scope) clearHistorySelection(scope);
+  }
+
+  async function loadHistory(reset = false) {
+    if (reset) state.historyOffset = 0;
+    const requestId = ++state.historyRequestId;
+    const list = $('#history-list');
+    let request;
     try {
-      let endpoint;
-      if (state.historyView === 'trash') {
-        if (accountId === 'all') throw new Error('请先选择一个账户再查看回收站');
-        endpoint = `/api/accounts/${accountId}/history-trash?${params.toString()}`;
-      } else {
-        params.set('accountId', accountId);
-        endpoint = `/api/history?${params.toString()}`;
-      }
-      const data = await api(endpoint);
-      state.historyTotal = Number(data.total || 0);
-      state.historyItems = Array.isArray(data.items) ? data.items : [];
-      state.historySelection.clear();
-      renderHistory(state.historyItems);
+      request = historyRequest();
+      const scopeChanged = state.historySelectionScope !== request.scope;
+      ensureHistorySelectionScope(request.scope);
+      if (scopeChanged) state.historyTotal = 0;
     } catch (error) {
+      state.historyTotal = 0;
+      state.historyItems = [];
+      updateHistorySelectionBar();
       const empty = document.createElement('p');
       empty.className = 'empty-state';
       empty.textContent = formatError(error, '记录加载失败');
       list.replaceChildren(empty);
+      toast('记录加载失败', formatError(error), 'error');
+      return;
+    }
+    state.historyItems = [];
+    updateHistorySelectionBar();
+    const loading = document.createElement('p');
+    loading.className = 'empty-state';
+    loading.textContent = '正在加载生成记录';
+    list.replaceChildren(loading);
+    try {
+      const data = await api(request.endpoint);
+      if (requestId !== state.historyRequestId || request.scope !== historyFilterScope()) return;
+      state.historyTotal = Number(data.total || 0);
+      state.historyItems = Array.isArray(data.items) ? data.items : [];
+      renderHistory(state.historyItems);
+    } catch (error) {
+      if (requestId !== state.historyRequestId || request.scope !== historyFilterScope()) return;
+      state.historyTotal = 0;
+      state.historyOffset = 0;
+      state.historyItems = [];
+      clearHistorySelection(request.scope);
+      updateHistorySelectionBar();
+      const empty = document.createElement('p');
+      empty.className = 'empty-state';
+      empty.textContent = formatError(error, '记录加载失败');
+      list.replaceChildren(empty);
+      $('#history-total').textContent = '0 条记录';
+      $('#history-page').textContent = '第 1 / 1 页';
+      $('#history-prev').disabled = true;
+      $('#history-next').disabled = true;
       toast('记录加载失败', formatError(error), 'error');
     }
   }
@@ -1831,7 +1904,7 @@
       empty.textContent = '当前条件下没有生成记录';
       list.append(empty);
     } else {
-      items.forEach((item) => list.append(createHistoryRow(item, { trash: state.historyView === 'trash', selectable: state.historyView === 'active' })));
+      items.forEach((item) => list.append(createHistoryRow(item, { trash: state.historyView === 'trash', selectable: true })));
     }
     const page = Math.floor(state.historyOffset / state.historyLimit) + 1;
     const pages = Math.max(1, Math.ceil(state.historyTotal / state.historyLimit));
@@ -1847,6 +1920,28 @@
     return `${item.accountId || 'legacy'}:${item.id || ''}`;
   }
 
+  function historyRecordEditable(item) {
+    return Boolean(item?.id && item?.accountId && item.accountId !== 'legacy');
+  }
+
+  function selectedHistoryItems() {
+    return [...state.historySelection].map((key) => {
+      const separator = key.indexOf(':');
+      if (separator <= 0) return null;
+      const accountId = key.slice(0, separator);
+      const id = key.slice(separator + 1);
+      return accountId && accountId !== 'legacy' && id ? { accountId, id } : null;
+    }).filter(Boolean);
+  }
+
+  function updateVisibleHistorySelection() {
+    $$('.history-select', $('#history-list')).forEach((checkbox) => {
+      const key = checkbox.dataset.historySelectionKey;
+      checkbox.checked = Boolean(key && state.historySelection.has(key));
+      checkbox.disabled = state.historySelectionLoading;
+    });
+  }
+
   function historyAction(icon, title, action, danger = false) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -1859,18 +1954,22 @@
   }
 
   function createHistoryRow(item, { trash = false, selectable = false, detail = false } = {}) {
-    const editable = Boolean(item.id && item.accountId && item.accountId !== 'legacy');
+    const editable = historyRecordEditable(item);
     const row = document.createElement('article');
     row.className = `history-item${!selectable || !editable ? ' without-select' : ''}`;
     if (selectable && editable) {
       const checkbox = document.createElement('input');
       checkbox.type = 'checkbox';
       checkbox.className = 'history-select';
-      checkbox.checked = state.historySelection.has(historySelectionKey(item));
+      const key = historySelectionKey(item);
+      checkbox.dataset.historySelectionKey = key;
+      checkbox.checked = state.historySelection.has(key);
+      checkbox.disabled = state.historySelectionLoading;
       checkbox.setAttribute('aria-label', `选择 ${item.taskName || `任务 ${item.taskId}`}`);
       checkbox.addEventListener('change', () => {
-        const key = historySelectionKey(item);
+        ensureHistorySelectionScope(historyFilterScope());
         if (checkbox.checked) state.historySelection.add(key); else state.historySelection.delete(key);
+        state.historySelectionAll = false;
         updateHistorySelectionBar();
       });
       row.append(checkbox);
@@ -1879,7 +1978,13 @@
     meta.className = 'history-record-meta';
     const time = document.createElement('time');
     time.className = 'history-time';
-    time.textContent = formatFullDateTime(item.createdAt || item.timestamp);
+    const timestamp = item.createdAt || item.timestamp;
+    time.textContent = formatFullDateTime(timestamp);
+    const sourceDate = new Date(typeof timestamp === 'number' && timestamp < 1e12 ? timestamp * 1000 : timestamp);
+    if (!Number.isNaN(sourceDate.getTime())) {
+      time.dateTime = sourceDate.toISOString();
+      time.title = `原始时间：${sourceDate.toISOString()}（UTC）；面板按北京时间 UTC+8 显示`;
+    }
     const chip = document.createElement('span');
     chip.className = 'account-chip';
     chip.title = item.accountId || 'legacy';
@@ -1920,9 +2025,83 @@
 
   function updateHistorySelectionBar() {
     const bar = $('#history-selection-bar');
-    const count = state.historySelection.size;
-    bar.hidden = state.historyView !== 'active' || count === 0;
+    const selected = selectedHistoryItems();
+    const count = selected.length;
+    const master = $('#history-select-all');
+    const allSelected = state.historySelectionLoading || state.historySelectionAll || (state.historyTotal > 0 && count === state.historyTotal);
+    master.checked = allSelected;
+    master.indeterminate = !allSelected && count > 0;
+    master.disabled = state.historyTotal === 0;
+    $('#history-select-all-label').textContent = state.historySelectionLoading
+      ? `正在选择 ${state.historySelectionProgress} / ${state.historyTotal} 条`
+      : `全选全部结果（${state.historyTotal} 条）`;
+    bar.hidden = state.historyTotal === 0;
     $('#history-selection-count').textContent = `已选择 ${count} 条`;
+    $('#delete-selected-history').hidden = state.historyView !== 'active';
+    $('#restore-selected-history').hidden = state.historyView !== 'trash';
+    $('#purge-selected-history').hidden = state.historyView !== 'trash';
+    $('#delete-selected-history').disabled = count === 0 || state.historySelectionLoading;
+    $('#restore-selected-history').disabled = count === 0 || state.historySelectionLoading;
+    $('#purge-selected-history').disabled = count === 0 || state.historySelectionLoading;
+  }
+
+  async function selectAllHistoryResults(checked) {
+    const scope = historyFilterScope();
+    if (!checked) {
+      clearHistorySelection(scope);
+      updateVisibleHistorySelection();
+      updateHistorySelectionBar();
+      return;
+    }
+
+    let firstRequest;
+    try {
+      firstRequest = historyRequest({ offset: 0, limit: 500 });
+    } catch (error) {
+      toast('全选失败', formatError(error), 'error');
+      updateHistorySelectionBar();
+      return;
+    }
+    const selectionRequestId = ++state.historySelectionRequestId;
+    state.historySelection.clear();
+    state.historySelectionScope = firstRequest.scope;
+    state.historySelectionAll = false;
+    state.historySelectionLoading = true;
+    state.historySelectionProgress = 0;
+    updateVisibleHistorySelection();
+    updateHistorySelectionBar();
+
+    try {
+      let offset = 0;
+      let total = state.historyTotal;
+      while (true) {
+        const request = historyRequest({ offset, limit: 500 });
+        if (request.scope !== firstRequest.scope) return;
+        const data = await api(request.endpoint);
+        if (selectionRequestId !== state.historySelectionRequestId || firstRequest.scope !== historyFilterScope()) return;
+        const items = Array.isArray(data.items) ? data.items : [];
+        total = Number(data.total || 0);
+        items.filter(historyRecordEditable).forEach((item) => state.historySelection.add(historySelectionKey(item)));
+        offset += items.length;
+        state.historySelectionProgress = Math.min(offset, total);
+        updateHistorySelectionBar();
+        if (!items.length || offset >= total) break;
+      }
+      state.historySelectionAll = state.historySelection.size > 0 && state.historySelection.size === total;
+      if (!state.historySelection.size) toast('没有可批量操作的记录', '旧服务记录需要在原服务中处理', 'warning');
+    } catch (error) {
+      if (selectionRequestId !== state.historySelectionRequestId) return;
+      state.historySelection.clear();
+      state.historySelectionAll = false;
+      toast('全选失败', formatError(error), 'error');
+    } finally {
+      if (selectionRequestId === state.historySelectionRequestId) {
+        state.historySelectionLoading = false;
+        state.historySelectionProgress = 0;
+        updateVisibleHistorySelection();
+        updateHistorySelectionBar();
+      }
+    }
   }
 
   function setHistoryView(view) {
@@ -1933,9 +2112,8 @@
       toast('回收站按账户隔离', `已切换到 ${state.accounts[0].name}`);
     }
     state.historyView = view;
-    state.historySelection.clear();
+    clearHistorySelection();
     $$('[data-history-view]').forEach((button) => button.classList.toggle('active', button.dataset.historyView === view));
-    $('#delete-selected-history span').textContent = '移入回收站';
     loadHistory(true);
   }
 
@@ -1991,6 +2169,7 @@
     setBusy(button, true);
     try {
       await api(`/api/accounts/${item.accountId}/history/${item.id}`, { method: 'DELETE' });
+      clearHistorySelection(historyFilterScope());
       toast('记录已移入回收站', '该内容现在可能被调度器再次生成');
       await refreshHistoryViews();
     } catch (error) { toast('删除记录失败', formatError(error), 'error'); }
@@ -2001,6 +2180,7 @@
     setBusy(button, true);
     try {
       await api(`/api/accounts/${item.accountId}/history/${item.id}/restore`, { method: 'POST', body: {} });
+      clearHistorySelection(historyFilterScope());
       toast('记录已恢复', '去重历史与每日输出已重新同步');
       await refreshHistoryViews();
     } catch (error) { toast('恢复记录失败', formatError(error), 'error'); }
@@ -2013,6 +2193,7 @@
     setBusy(button, true);
     try {
       await api(`/api/accounts/${item.accountId}/history/${item.id}/purge`, { method: 'DELETE' });
+      clearHistorySelection(historyFilterScope());
       toast('回收站记录已永久删除');
       await refreshHistoryViews();
     } catch (error) { toast('永久删除失败', formatError(error), 'error'); }
@@ -2020,20 +2201,94 @@
   }
 
   async function deleteSelectedHistory() {
-    const selected = state.historyItems.filter((item) => state.historySelection.has(historySelectionKey(item)));
+    const selected = selectedHistoryItems();
     if (!selected.length) return;
     const confirmed = await confirmAction({ title: `将 ${selected.length} 条记录移入回收站？`, message: '这些记录会从各自账户的去重历史和每日输出中移除。', confirmText: '批量移除', danger: true });
     if (!confirmed) return;
-    const groups = new Map();
-    selected.forEach((item) => { if (!groups.has(item.accountId)) groups.set(item.accountId, []); groups.get(item.accountId).push(item.id); });
+    const batches = historyOperationBatches(selected);
     const button = $('#delete-selected-history');
     setBusy(button, true, '处理中');
     try {
-      await Promise.all([...groups].map(([accountId, ids]) => api(`/api/accounts/${accountId}/history/batch-delete`, { method: 'POST', body: { ids } })));
+      const results = await executeHistoryBatches(batches, 'batch-delete', 'POST');
+      const failed = results.filter((result) => result.status === 'rejected');
+      const succeeded = selected.length - failed.reduce((total, result) => total + result.ids.length, 0);
+      if (failed.length) throw new Error(`已处理 ${succeeded} 条，${failed.length} 个批次未完成：${formatError(failed[0].reason)}`);
       toast('选中记录已移入回收站', `共处理 ${selected.length} 条记录`);
+    } catch (error) { toast('批量删除未完全成功', formatError(error), 'error'); }
+    finally {
+      clearHistorySelection(historyFilterScope());
       await refreshHistoryViews();
-    } catch (error) { toast('批量删除失败', formatError(error), 'error'); }
-    finally { setBusy(button, false); }
+      setBusy(button, false);
+    }
+  }
+
+  function groupHistoryRecordsByAccount(items) {
+    const groups = new Map();
+    items.forEach((item) => {
+      if (!groups.has(item.accountId)) groups.set(item.accountId, []);
+      groups.get(item.accountId).push(item.id);
+    });
+    return groups;
+  }
+
+  function historyOperationBatches(items) {
+    return [...groupHistoryRecordsByAccount(items)].flatMap(([accountId, ids]) => {
+      const batches = [];
+      for (let offset = 0; offset < ids.length; offset += 500) batches.push({ accountId, ids: ids.slice(offset, offset + 500) });
+      return batches;
+    });
+  }
+
+  async function executeHistoryBatches(batches, endpoint, method) {
+    const results = [];
+    for (const batch of batches) {
+      try {
+        await api(`/api/accounts/${batch.accountId}/history/${endpoint}`, { method, body: { ids: batch.ids } });
+        results.push({ ...batch, status: 'fulfilled' });
+      } catch (reason) {
+        results.push({ ...batch, status: 'rejected', reason });
+      }
+    }
+    return results;
+  }
+
+  async function runSelectedHistoryAction({ endpoint, method, title, message, confirmText, successTitle, successMessage, buttonId }) {
+    const selected = selectedHistoryItems();
+    if (!selected.length) return;
+    const confirmed = await confirmAction({ title: `${title} ${selected.length} 条记录？`, message, confirmText, danger: true });
+    if (!confirmed) return;
+    const batches = historyOperationBatches(selected);
+    const button = $(buttonId);
+    setBusy(button, true, '处理中');
+    try {
+      const results = await executeHistoryBatches(batches, endpoint, method);
+      const failed = results.filter((result) => result.status === 'rejected');
+      const failedCount = failed.reduce((total, result) => total + result.ids.length, 0);
+      if (failed.length) throw new Error(`已处理 ${selected.length - failedCount} 条，${failed.length} 个批次未完成：${formatError(failed[0].reason)}`);
+      toast(successTitle, successMessage || `共处理 ${selected.length} 条记录`);
+    } catch (error) {
+      toast(`${title}未完全成功`, formatError(error), 'error');
+    } finally {
+      clearHistorySelection(historyFilterScope());
+      await refreshHistoryViews();
+      setBusy(button, false);
+    }
+  }
+
+  async function restoreSelectedHistory() {
+    return runSelectedHistoryAction({
+      endpoint: 'batch-restore', method: 'POST', title: '恢复',
+      message: '这些记录会重新加入去重历史和每日输出。', confirmText: '批量恢复',
+      successTitle: '选中记录已恢复', successMessage: '去重历史与每日输出已重新同步', buttonId: '#restore-selected-history'
+    });
+  }
+
+  async function purgeSelectedHistory() {
+    return runSelectedHistoryAction({
+      endpoint: 'batch-purge', method: 'DELETE', title: '永久删除',
+      message: '此操作无法从面板恢复，但审计日志会保留操作事件。', confirmText: '批量永久删除',
+      successTitle: '选中回收站记录已永久删除', buttonId: '#purge-selected-history'
+    });
   }
 
   async function loadDetailHistory() {
@@ -2120,12 +2375,11 @@
       const lowered = line.toLowerCase();
       const level = /error|failed|invalid|timeout|forbidden/.test(lowered) ? 'error' : /warning|retry|discard|pause/.test(lowered) ? 'warning' : 'info';
       row.className = `log-line ${level}${showAccount ? '' : ' without-account'}`;
-      const firstSpace = line.indexOf(' ');
-      const timestamp = firstSpace > 0 ? line.slice(0, firstSpace) : '';
-      const message = firstSpace > 0 ? line.slice(firstSpace + 1) : line;
+      const parsed = splitLogLine(line);
       const time = document.createElement('span');
       time.className = 'log-time';
-      time.textContent = timestamp;
+      time.textContent = parsed.timestamp;
+      if (parsed.rawTimestamp) time.title = `原始时间：${parsed.rawTimestamp}（UTC）；面板按北京时间 UTC+8 显示`;
       const levelNode = document.createElement('span');
       levelNode.className = 'log-level';
       levelNode.textContent = level;
@@ -2135,7 +2389,7 @@
       account.title = entry.accountId || '';
       const text = document.createElement('span');
       text.className = 'log-message';
-      text.textContent = message;
+      text.textContent = parsed.message;
       row.append(time, levelNode);
       if (showAccount) row.append(account);
       row.append(text);
@@ -2260,7 +2514,10 @@
       else loadHistory(true);
     });
     $$('[data-history-view]').forEach((button) => button.addEventListener('click', () => setHistoryView(button.dataset.historyView)));
+    $('#history-select-all').addEventListener('change', (event) => selectAllHistoryResults(event.currentTarget.checked));
     $('#delete-selected-history').addEventListener('click', deleteSelectedHistory);
+    $('#restore-selected-history').addEventListener('click', restoreSelectedHistory);
+    $('#purge-selected-history').addEventListener('click', purgeSelectedHistory);
     $('#history-prev').addEventListener('click', () => { state.historyOffset = Math.max(0, state.historyOffset - state.historyLimit); loadHistory(); });
     $('#history-next').addEventListener('click', () => { state.historyOffset += state.historyLimit; loadHistory(); });
     $('#history-edit-form').addEventListener('submit', saveHistoryRecord);

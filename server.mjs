@@ -78,6 +78,10 @@ export function createHandler(options = {}) {
       return await staticRequest(req, res, url, cfg.staticDir);
     } catch (error) { if (!initialized && !error.statusCode) error.statusCode = 503; errorResponse(res, error); }
   }
+  Object.defineProperties(handle, {
+    ready: { value: ready },
+    context: { value: cfg }
+  });
   return handle;
 }
 
@@ -254,6 +258,22 @@ async function accountRequest(req, res, url, cfg, session) {
     const removed = await accountHistoryStore(cfg, account).removeMany(input.ids, { actor: session.username });
     audit('api_account_history_batch_deleted', { accountId: id, count: removed.length, username: session.username, ip: req.socket.remoteAddress || 'unknown' });
     return send(res, 200, { removed });
+  }
+  if (resource === 'history' && item === 'batch-restore' && !operation && req.method === 'POST') {
+    const input = await body(req);
+    if (!input || Object.keys(input).some((key) => key !== 'ids') || !Array.isArray(input.ids)) throw new Error('ids must be an array');
+    const account = await cfg.accountStore.get(id);
+    const restored = await accountHistoryStore(cfg, account).restoreMany(input.ids, { actor: session.username });
+    audit('api_account_history_batch_restored', { accountId: id, count: restored.length, username: session.username, ip: req.socket.remoteAddress || 'unknown' });
+    return send(res, 200, { restored });
+  }
+  if (resource === 'history' && item === 'batch-purge' && !operation && req.method === 'DELETE') {
+    const input = await body(req);
+    if (!input || Object.keys(input).some((key) => key !== 'ids') || !Array.isArray(input.ids)) throw new Error('ids must be an array');
+    const account = await cfg.accountStore.get(id);
+    const purged = await accountHistoryStore(cfg, account).purgeMany(input.ids, { actor: session.username });
+    audit('api_account_history_batch_purged', { accountId: id, count: purged.length, username: session.username, ip: req.socket.remoteAddress || 'unknown' });
+    return send(res, 200, { purged });
   }
   if (resource === 'history' && item && !operation && req.method === 'PATCH') {
     const input = await body(req);
@@ -467,7 +487,7 @@ function aggregateAccountStatus(payload) {
   const failedPhases = new Set(['error', 'circuit_open', 'policy_stopped', 'client_blocked']);
   const running = accounts.filter((account) => serviceIsRunning(account.service));
   const failed = accounts.filter((account) => account.service?.ActiveState === 'failed' || failedPhases.has(account.daemon?.phase));
-  const warningPhases = new Set(['retry_wait', 'error_wait', 'recovery_pause', 'rate_limit_wait', 'rate_limit_pause']);
+  const warningPhases = new Set(['retry_wait', 'error_wait', 'recovery_pause', 'error_pause', 'rate_limit_wait', 'rate_limit_pause']);
   const warning = accounts.filter((account) => warningPhases.has(account.daemon?.phase));
   const enabled = accounts.filter((account) => account.enabled);
   const nextAction = earliestBy(accounts.filter((account) => timestampValue(account.daemon?.nextActionAt) >= Date.now()), (account) => account.daemon?.nextActionAt)
@@ -689,13 +709,115 @@ async function staticRequest(req, res, url, staticDir) {
   const data = await fs.readFile(realFile); const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' }; const contentType = types[path.extname(realFile)] || 'application/octet-stream'; res.setHeader('Content-Type', contentType); res.setHeader('Content-Length', data.length); if (contentType.startsWith('text/html')) res.setHeader('Cache-Control', 'no-store'); if (req.method === 'HEAD') return res.end(); res.end(data);
 }
 
+export const HISTORY_TRASH_RETENTION_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+export function createHistoryTrashRetention({
+  accountStore,
+  historyStoreFactory,
+  ready = Promise.resolve(),
+  intervalMs = HISTORY_TRASH_RETENTION_INTERVAL_MS,
+  logger = console,
+  timerApi = { setInterval, clearInterval }
+} = {}) {
+  if (!accountStore || typeof accountStore.list !== 'function') throw new Error('accountStore.list is required');
+  if (typeof historyStoreFactory !== 'function') throw new Error('historyStoreFactory is required');
+  if (!Number.isSafeInteger(intervalMs) || intervalMs < 1_000) throw new Error('history retention interval must be at least 1000ms');
+  if (!timerApi || typeof timerApi.setInterval !== 'function' || typeof timerApi.clearInterval !== 'function') throw new Error('timerApi is invalid');
+
+  let timer = null;
+  let running = null;
+  let active = false;
+
+  const reportFailure = (error, accountId = null) => {
+    try {
+      (logger.error || console.error).call(logger, JSON.stringify({
+        time: new Date().toISOString(),
+        event: 'history_trash_retention_failed',
+        ...(accountId ? { accountId } : {}),
+        error: error?.message || String(error)
+      }));
+    } catch {}
+  };
+
+  const run = async () => {
+    try {
+      await ready;
+      const accounts = await accountStore.list();
+      let purged = 0;
+      const failures = [];
+      for (const account of accounts) {
+        try {
+          const ids = await historyStoreFactory(account).pruneExpiredTrash();
+          purged += ids.length;
+          if (ids.length) {
+            try {
+              (logger.info || console.info).call(logger, JSON.stringify({
+                time: new Date().toISOString(),
+                event: 'history_trash_retention_pruned',
+                accountId: account.id,
+                count: ids.length
+              }));
+            } catch {}
+          }
+        } catch (error) {
+          failures.push({ accountId: account.id, error: error?.message || String(error) });
+          reportFailure(error, account.id);
+        }
+      }
+      return { accounts: accounts.length, purged, failures };
+    } catch (error) {
+      reportFailure(error);
+      return { accounts: 0, purged: 0, failures: [{ accountId: null, error: error?.message || String(error) }] };
+    }
+  };
+
+  const scan = () => {
+    if (running) return running;
+    running = run().finally(() => { running = null; });
+    return running;
+  };
+
+  return Object.freeze({
+    start() {
+      active = true;
+      if (timer === null) {
+        timer = timerApi.setInterval(() => { if (active) void scan(); }, intervalMs);
+        timer?.unref?.();
+      }
+      return scan();
+    },
+    stop() {
+      active = false;
+      if (timer !== null) timerApi.clearInterval(timer);
+      timer = null;
+    },
+    scan,
+    waitForIdle() { return running || Promise.resolve(); },
+    get active() { return active; }
+  });
+}
+
 export function createWebServer(options = {}) {
   const handler = createHandler(options);
-  if (options.http) return tuneServer(http.createServer(handler));
-  const certFile = options.tlsCert || process.env.PANEL_TLS_CERT || process.env.CODEX_WEB_TLS_CERT || path.join(ROOT, 'certs/server.crt');
-  const keyFile = options.tlsKey || process.env.PANEL_TLS_KEY || process.env.CODEX_WEB_TLS_KEY || path.join(ROOT, 'certs/server.key');
-  if (!options.tls && (!certFile || !keyFile)) throw new Error('TLS certificate and key are required');
-  return tuneServer(https.createServer(options.tls || { cert: requireFile(certFile), key: requireFile(keyFile) }, handler));
+  let server;
+  if (options.http) server = http.createServer(handler);
+  else {
+    const certFile = options.tlsCert || process.env.PANEL_TLS_CERT || process.env.CODEX_WEB_TLS_CERT || path.join(ROOT, 'certs/server.crt');
+    const keyFile = options.tlsKey || process.env.PANEL_TLS_KEY || process.env.CODEX_WEB_TLS_KEY || path.join(ROOT, 'certs/server.key');
+    if (!options.tls && (!certFile || !keyFile)) throw new Error('TLS certificate and key are required');
+    server = https.createServer(options.tls || { cert: requireFile(certFile), key: requireFile(keyFile) }, handler);
+  }
+  if (options.historyRetention !== false) {
+    const retention = createHistoryTrashRetention({
+      accountStore: handler.context.accountStore,
+      historyStoreFactory: (account) => accountHistoryStore(handler.context, account),
+      ready: handler.ready
+    });
+    Object.defineProperty(server, 'historyTrashRetention', { value: retention });
+    server.on('listening', () => { void retention.start(); });
+    server.on('close', () => retention.stop());
+  }
+  return tuneServer(server);
 }
 function requireFile(file) { return fsSync.readFileSync(file); }
 function tuneServer(server) { server.headersTimeout = 15000; server.requestTimeout = 20000; server.keepAliveTimeout = 5000; server.maxRequestsPerSocket = 100; return server; }

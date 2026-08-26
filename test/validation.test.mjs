@@ -18,6 +18,12 @@ test('config round-trips through ALLOWED_WINDOWS environment format', () => {
   assert.equal(env.RECOVERY_ENABLED, '0');
   assert.equal(env.RECOVERY_TASK_MODE, 'distinct');
   assert.equal(env.SERVER_ERROR_ACTION, 'refill');
+  assert.equal(env.RATE_LIMIT_ERROR_ACTION, 'refill');
+  assert.equal(env.CLIENT_FORBIDDEN_ERROR_ACTION, 'refill');
+  assert.equal(env.AUTH_ERROR_ACTION, 'refill');
+  assert.equal(env.LOCAL_ERROR_ACTION, 'refill');
+  assert.equal(env.SERVER_ERROR_PAUSE_ENABLED, '0');
+  assert.equal(env.SERVER_ERROR_PAUSE_SECONDS, '0');
   assert.deepEqual(envToConfig(env), DEFAULT_CONFIG);
 });
 test('24:00 is accepted only as a window end', () => {
@@ -32,6 +38,11 @@ test('recovery configuration enforces resource and timing relationships', () => 
   assert.throws(() => validateConfig({ ...DEFAULT_CONFIG, recoveryPauseMinSeconds: 20, recoveryPauseMaxSeconds: 5 }));
   assert.throws(() => validateConfig({ ...DEFAULT_CONFIG, recoveryEnabled: true, maxWorkerStartsPerMinute: 2, recoveryConcurrency: 3 }));
   assert.throws(() => validateConfig({ ...DEFAULT_CONFIG, serverErrorAction: 'ignore' }));
+  assert.throws(() => validateConfig({ ...DEFAULT_CONFIG, rateLimitErrorAction: 'ignore' }));
+  assert.throws(() => validateConfig({ ...DEFAULT_CONFIG, clientForbiddenErrorAction: 'ignore' }));
+  assert.throws(() => validateConfig({ ...DEFAULT_CONFIG, authErrorAction: 'ignore' }));
+  assert.throws(() => validateConfig({ ...DEFAULT_CONFIG, localErrorAction: 'ignore' }));
+  assert.throws(() => validateConfig({ ...DEFAULT_CONFIG, serverErrorPauseSeconds: 86401 }));
   assert.doesNotThrow(() => validateConfig({ ...DEFAULT_CONFIG, recoveryEnabled: true, recoveryConcurrency: 5, recoveryMaxLaunches: 30 }));
 });
 

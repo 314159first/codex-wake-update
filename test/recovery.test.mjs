@@ -30,7 +30,7 @@ function execWithInput(file, args, { env, input, timeout = 10000 }) {
 }
 
 function baseConfig(overrides = {}) {
-  return {
+  const defaults = {
     concurrency: 3,
     maxLaunches: 20,
     maxSeconds: 2,
@@ -45,12 +45,22 @@ function baseConfig(overrides = {}) {
     recentDedupCount: 100,
     rateLimitPauseMinSeconds: 1,
     rateLimitPauseMaxSeconds: 1,
-    actions: {
-      network: 'refill', timeout: 'refill', server: 'refill',
-      invalid_content: 'refill', duplicate: 'refill', unknown: 'pause'
+    pauseEnabled: {
+      network: false, timeout: false, server: false, invalid_content: false, duplicate: false,
+      unknown: false, rate_limit: false, client_forbidden: false, auth: false, local: false
     },
-    ...overrides
+    pauseSeconds: {
+      network: 0, timeout: 0, server: 0, invalid_content: 0, duplicate: 0,
+      unknown: 0, rate_limit: 0, client_forbidden: 0, auth: 0, local: 0
+    },
+    ...overrides,
+    actions: { ...{
+      network: 'refill', timeout: 'refill', server: 'refill',
+      invalid_content: 'refill', duplicate: 'refill', unknown: 'refill',
+      rate_limit: 'refill', client_forbidden: 'refill', auth: 'refill', local: 'refill'
+    }, ...(overrides.actions || {}) }
   };
+  return defaults;
 }
 
 function tasks(count = 8) {
@@ -160,11 +170,13 @@ test('latched state survives a window boundary and resumes the full pool without
     hardDeadlineMs: Date.now() + 1000,
     randomInt: (min) => min
   });
-  assert.equal(second.kind, 'auth');
+  assert.equal(second.kind, 'deadline');
   assert.equal(statuses[0].phase, 'recovery_pool');
   assert.equal(statuses[0].recovery.slots.length, 3);
   assert.ok(!statuses.some((value) => value.phase === 'primary_probe'));
-  assert.deepEqual(secondCalls.map((call) => call.task).sort((a, b) => a - b), [...fixedTasks].sort((a, b) => a - b));
+  const resumedTaskIds = new Set(secondCalls.map((call) => call.task));
+  assert.deepEqual([...resumedTaskIds].sort((a, b) => a - b), [...fixedTasks].sort((a, b) => a - b));
+  assert.deepEqual(new Set(secondCalls.map((call) => call.slot)), new Set(saved.slots.map((slot) => slot.id)));
 });
 
 test('duplicate output is rejected and the same logical slots continue', async () => {
@@ -190,22 +202,74 @@ test('duplicate output is rejected and the same logical slots continue', async (
   assert.ok(calls >= 3);
 });
 
-test('authentication and relay client rejection stop before recovery expansion', async () => {
+test('authentication and relay client rejection continue without a local pause by default', async () => {
   for (const [category, kind] of [['auth', 'auth'], ['client_forbidden', 'client_forbidden']]) {
     const calls = [];
     const result = await runRecoverySession({
       tasks: tasks(),
-      config: baseConfig(),
+      config: baseConfig({ maxLaunches: 2, concurrency: 2 }),
       runWorker: async (task, options) => {
         calls.push(options.slotId);
         return { status: 'error', category, detail: category };
       },
-      hardDeadlineMs: Date.now() + 1000,
+      hardDeadlineMs: Date.now() + 250,
       randomInt: (min) => min
     });
-    assert.equal(result.kind, kind);
-    assert.deepEqual(calls, ['slot-1']);
+    assert.equal(result.kind, 'deadline');
+    assert.ok(calls.length >= 2);
+    assert.ok(calls.includes('slot-1'));
   }
+});
+
+test('special error categories use fixed pause toggles without stopping the service', async () => {
+  const categories = [
+    ['rate_limit', 'rate_limit'],
+    ['client_forbidden', 'client_forbidden'],
+    ['auth', 'auth'],
+    ['local', 'local']
+  ];
+  for (const [category, actionKey] of categories) {
+    const refillCalls = [];
+    const refill = await runRecoverySession({
+      tasks: tasks(),
+      config: baseConfig({ maxLaunches: 2, concurrency: 2 }),
+      runWorker: async (task, options) => {
+        refillCalls.push(options.slotId);
+        return { status: 'error', category, detail: category };
+      },
+      hardDeadlineMs: Date.now() + 250,
+      randomInt: (min) => min
+    });
+    assert.equal(refill.kind, 'deadline');
+    assert.ok(refillCalls.length >= 2);
+    assert.deepEqual(new Set(refillCalls), new Set(['slot-1', 'slot-2']));
+
+    const pausePhases = [];
+    const pause = await runRecoverySession({
+      tasks: tasks(),
+      config: baseConfig({
+        pauseEnabled: { ...baseConfig().pauseEnabled, [actionKey]: true },
+        pauseSeconds: { ...baseConfig().pauseSeconds, [actionKey]: 1 }
+      }),
+      runWorker: async () => ({ status: 'error', category, detail: category }),
+      status: async (value) => pausePhases.push(value.phase),
+      hardDeadlineMs: Date.now() + 250,
+      randomInt: (min) => min
+    });
+    assert.equal(pause.kind, 'deadline');
+    assert.ok(pausePhases.includes('error_pause'));
+  }
+});
+
+test('session originator mismatch is retried without stopping the account', async () => {
+  const result = await runRecoverySession({
+    tasks: tasks(),
+    config: baseConfig({ maxLaunches: 2, concurrency: 2 }),
+    runWorker: async () => ({ status: 'error', category: 'client_mismatch', detail: 'unexpected originator' }),
+    hardDeadlineMs: Date.now() + 20,
+    randomInt: (min) => min
+  });
+  assert.equal(result.kind, 'deadline');
 });
 
 test('content cleanup and error classification include the exact forbidden-client response', () => {
@@ -271,6 +335,7 @@ if (mode === 'resume') {
 }
 fs.appendFileSync(calls, JSON.stringify({ mode, id, taskId, cwd, args, hasExec: args.includes('exec'), term: process.env.TERM }) + '\\n');
 const message = process.env.FAKE_ONCE === '1' ? 'serial TUI result' : mode === 'resume' ? 'TUI resumed task ' + taskId : 'unexpected status 503 Service Unavailable';
+if (process.env.FAKE_STALE_TRANSCRIPT === '1') console.log('Unexpected status 503 Service Unavailable');
 setTimeout(() => fs.appendFileSync(file, JSON.stringify({ type: 'event_msg', payload: { type: 'task_complete', turn_id: crypto.randomUUID(), last_agent_message: message } }) + '\\n'), 40);
 setInterval(() => {}, 1000);
 `, { mode: 0o755 });
@@ -291,6 +356,7 @@ setInterval(() => {}, 1000);
     CODEX_SESSIONS_DIR: sessionsRoot,
     FAKE_SESSIONS: sessionsRoot,
     FAKE_CALLS: callsFile,
+    FAKE_STALE_TRANSCRIPT: '1',
     CODEX_TIMEOUT_SECONDS: '5',
     MAX_OUTPUT_CHARS: '80',
     RECENT_DEDUP_COUNT: '100',

@@ -69,14 +69,15 @@ export function isValidContent(content, maxChars) {
 }
 
 export function classifyFailure(logText, { timedOut = false, spawnError = null } = {}) {
-  if (timedOut) return 'timeout';
-  if (spawnError) return 'local';
   const text = String(logText || '');
+  if (spawnError) return 'local';
   if (/this channel does not allow the current client|current client (?:is )?not allowed|detected:\s*codex_exec|client[_ -]?forbidden/iu.test(text)) return 'client_forbidden';
   if (/INVALID_API_KEY|401\s+Unauthorized|authentication (?:failed|required)|not logged in|unexpected status\s+401(?:\D|$)|HTTP\S*\s+401(?:\D|$)/iu.test(text)) return 'auth';
   if (/403\s+Forbidden|Access forbidden|unexpected status\s+403(?:\D|$)|HTTP\S*\s+403(?:\D|$)/iu.test(text)) return 'auth';
   if (/429\s+Too Many Requests|unexpected status\s+429(?:\D|$)|rate[ -]?limit|too many requests/iu.test(text)) return 'rate_limit';
-  if (/unexpected status\s+5\d{2}(?:\D|$)|HTTP\S*\s+5\d{2}(?:\D|$)|(?:status(?: code)?|response)\s*[:=]?\s*5\d{2}(?:\D|$)|\b5\d{2}\s+(?:Internal Server Error|Bad Gateway|Service Unavailable|Gateway Timeout|Web Server Returned)/iu.test(text)) return 'server';
+  if (/current model .*load .*(?:limit|上限)|模型.*负载.*(?:上限|达到)|负载已经达到上限|model .*overload|high demand|capacity .*reached|server exited unexpectedly|unexpected status\s+5\d{2}(?:\D|$)|HTTP\S*\s+5\d{2}(?:\D|$)|(?:status(?: code)?|response)\s*[:=]?\s*5\d{2}(?:\D|$)|\b5\d{2}\s+(?:Internal Server Error|Bad Gateway|Service Unavailable|Gateway Timeout|Web Server Returned)/iu.test(text)) return 'server';
+  if (/database is locked|sqlite.*locked|SQLITE_BUSY/iu.test(text)) return 'local';
+  if (timedOut) return 'timeout';
   if (/request timed out|operation timed out|deadline exceeded|context deadline exceeded/iu.test(text)) return 'timeout';
   if (/ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|connection (?:reset|refused|closed|error)|network (?:error|unreachable)|socket hang up|timed out connecting|error sending request|failed to send request|stream disconnected|TLS (?:error|handshake)|DNS (?:error|failure)/iu.test(text)) return 'network';
   return 'unknown';
@@ -196,7 +197,7 @@ function createState(tasks, config, todayTaskIds, randomInt) {
     phase: 'primary_probe',
     totalLaunches: 0,
     launchTimestamps: [],
-    batch: { startedAt: Date.now(), launches: 0, pauseUntil: null },
+    batch: { startedAt: Date.now(), launches: 0, pauseUntil: null, pauseCategory: null },
     slots: [newSlot(selected[0], 0)],
     reservedTasks: selected,
     winner: null
@@ -216,7 +217,8 @@ function normalizeState(saved, tasks, config, todayTaskIds, randomInt) {
     slot.pid = null;
   }
   saved.launchTimestamps = Array.isArray(saved.launchTimestamps) ? saved.launchTimestamps : [];
-  saved.batch = saved.batch || { startedAt: Date.now(), launches: 0, pauseUntil: null };
+  saved.batch = saved.batch || { startedAt: Date.now(), launches: 0, pauseUntil: null, pauseCategory: null };
+  if (!Object.hasOwn(saved.batch, 'pauseCategory')) saved.batch.pauseCategory = null;
   saved.totalLaunches = Number(saved.totalLaunches || 0);
   if (!saved.winner) saved.phase = saved.recoveryLatched ? 'recovery_pool' : 'primary_probe';
   if (!Array.isArray(saved.reservedTasks) || saved.reservedTasks.length < config.concurrency) {
@@ -327,16 +329,36 @@ function recoverySnapshot(state, config) {
     batchStartedAt: new Date(state.batch.startedAt).toISOString(),
     batchDeadlineAt: new Date(state.batch.startedAt + config.maxSeconds * 1000).toISOString(),
     pauseUntil: state.batch.pauseUntil ? new Date(state.batch.pauseUntil).toISOString() : null,
+    pauseCategory: state.batch.pauseCategory || null,
     slots,
     workers: slots
   };
 }
 
-function actionFor(category, config) {
-  if (category === 'rate_limit') return 'locked_pause';
-  if (category === 'auth' || category === 'client_forbidden' || category === 'local' || category === 'client_mismatch') return 'stop';
+function legacyActionFor(category, config) {
+  const actions = config.actions || {};
+  if (category === 'rate_limit') return actions.rate_limit || 'refill';
+  if (category === 'auth') return actions.auth || 'refill';
+  if (category === 'client_forbidden') return actions.client_forbidden || 'refill';
+  if (category === 'client_mismatch') return actions.local || 'refill';
+  if (category === 'local') return actions.local || 'refill';
   if (category === 'session_missing') return 'refill';
-  return config.actions[category] || config.actions.unknown;
+  return actions[category] || actions.unknown || 'refill';
+}
+
+function actionFor(category, config) {
+  if (category === 'session_missing') return 'refill';
+  const key = category === 'client_mismatch' ? 'local' : category;
+  if (config.pauseEnabled && Object.hasOwn(config.pauseEnabled, key)) {
+    return config.pauseEnabled[key] ? 'pause' : 'refill';
+  }
+  return legacyActionFor(category, config) === 'pause' ? 'pause' : 'refill';
+}
+
+function pauseSecondsFor(category, config) {
+  const key = category === 'client_mismatch' ? 'local' : category;
+  const value = config.pauseSeconds?.[key];
+  return Number.isInteger(value) && value > 0 ? value : 0;
 }
 
 async function abortWorkers(active) {
@@ -377,24 +399,30 @@ export async function runRecoverySession({
     }
   }
 
-  async function enterPause(kind) {
+  async function resetBatchWindow() {
+    state.batch = { startedAt: Date.now(), launches: 0, pauseUntil: null, pauseCategory: null };
+    state.phase = state.recoveryLatched ? 'recovery_pool' : 'primary_probe';
+    await publish();
+    return true;
+  }
+
+  async function enterPause(category) {
+    const seconds = pauseSecondsFor(category, config);
+    if (seconds <= 0) return resetBatchWindow();
     await abortWorkers(active);
     for (const slot of state.slots) {
       if (slot.status === 'running') slot.status = 'waiting';
       slot.pid = null;
     }
-    const rateLimited = kind === 'rate_limit';
-    const min = rateLimited ? config.rateLimitPauseMinSeconds : config.pauseMinSeconds;
-    const max = rateLimited ? config.rateLimitPauseMaxSeconds : config.pauseMaxSeconds;
-    const seconds = randomInt(min, max);
-    state.phase = rateLimited ? 'rate_limit_pause' : 'recovery_pause';
+    state.phase = 'error_pause';
     state.batch.pauseUntil = Date.now() + seconds * 1000;
-    log(`${rateLimited ? 'rate-limit' : 'recovery'} pause for ${seconds}s; fixed slots and sessions are retained`);
+    state.batch.pauseCategory = category;
+    log(`${category} pause for ${seconds}s; fixed slots and sessions are retained`);
     await publish();
     try { await sleep(Math.min(seconds * 1000, Math.max(0, hardDeadlineMs - Date.now())), signal); }
     catch (error) { if (error.code !== 'ABORT_ERR') throw error; }
     if (signal?.aborted || Date.now() >= hardDeadlineMs) return false;
-    state.batch = { startedAt: Date.now(), launches: 0, pauseUntil: null };
+    state.batch = { startedAt: Date.now(), launches: 0, pauseUntil: null, pauseCategory: null };
     state.phase = state.recoveryLatched ? 'recovery_pool' : 'primary_probe';
     await publish();
     return true;
@@ -456,7 +484,7 @@ export async function runRecoverySession({
       const batchExpired = now >= state.batch.startedAt + config.maxSeconds * 1000;
       const launchCapReached = state.batch.launches >= config.maxLaunches;
       if (batchExpired) {
-        if (!await enterPause('batch')) break;
+        await resetBatchWindow();
         continue;
       }
 
@@ -480,7 +508,7 @@ export async function runRecoverySession({
 
       if (!active.size) {
         if (launchCapReached || state.batch.launches >= config.maxLaunches) {
-          if (!await enterPause('batch')) break;
+          await resetBatchWindow();
           continue;
         }
         const delay = Math.min(nextLaunchDelay(Date.now()) || 100, Math.max(1, hardDeadlineMs - Date.now()));
@@ -526,29 +554,18 @@ export async function runRecoverySession({
       slot.status = 'waiting';
       slot.lastCategory = category;
       slot.lastError = clampText(result.detail || (category === 'duplicate' ? 'duplicate recent content' : 'invalid generated content'));
-      if (category === 'session_missing') {
+      if (category === 'session_missing' || category === 'client_mismatch') {
         slot.sessionId = null;
         slot.sessionFile = null;
         slot.client = null;
       }
       const action = actionFor(category, config);
-      if (category === 'auth') {
-        terminal = true;
-        state.phase = 'auth_failure';
-        await publish({ lastError: slot.lastError });
-        return { kind: 'auth', category, detail: slot.lastError };
-      }
-      if (category === 'client_forbidden') {
-        terminal = true;
-        state.phase = 'client_forbidden';
-        await publish({ lastError: slot.lastError });
-        return { kind: 'client_forbidden', category, detail: slot.lastError };
-      }
       if (action === 'stop') {
         terminal = true;
-        state.phase = 'policy_stop';
+        state.phase = category === 'auth' ? 'auth_failure' : category === 'client_forbidden' ? 'client_forbidden' : 'policy_stop';
         await publish({ lastError: slot.lastError });
-        return { kind: 'stop', category, detail: slot.lastError };
+        const kind = category === 'auth' ? 'auth' : category === 'client_forbidden' ? 'client_forbidden' : 'stop';
+        return { kind, category, detail: slot.lastError };
       }
 
       if (!state.recoveryLatched) {
@@ -557,8 +574,8 @@ export async function runRecoverySession({
         fillLatchedSlots();
       }
       await publish({ lastError: slot.lastError });
-      if (action === 'pause' || action === 'locked_pause') {
-        if (!await enterPause(action === 'locked_pause' ? 'rate_limit' : 'batch')) break;
+      if (action === 'pause') {
+        if (!await enterPause(category)) break;
       }
     }
   } finally {
@@ -597,6 +614,30 @@ function envChoice(name, fallback, choices) {
 }
 
 function loadRuntimeConfig() {
+  const pauseEnabled = {
+    network: envBoolean('NETWORK_ERROR_PAUSE_ENABLED', false),
+    timeout: envBoolean('TIMEOUT_ERROR_PAUSE_ENABLED', false),
+    server: envBoolean('SERVER_ERROR_PAUSE_ENABLED', false),
+    invalid_content: envBoolean('INVALID_CONTENT_PAUSE_ENABLED', false),
+    duplicate: envBoolean('DUPLICATE_CONTENT_PAUSE_ENABLED', false),
+    unknown: envBoolean('UNKNOWN_ERROR_PAUSE_ENABLED', false),
+    rate_limit: envBoolean('RATE_LIMIT_ERROR_PAUSE_ENABLED', false),
+    client_forbidden: envBoolean('CLIENT_FORBIDDEN_ERROR_PAUSE_ENABLED', false),
+    auth: envBoolean('AUTH_ERROR_PAUSE_ENABLED', false),
+    local: envBoolean('LOCAL_ERROR_PAUSE_ENABLED', false)
+  };
+  const pauseSeconds = {
+    network: envInteger('NETWORK_ERROR_PAUSE_SECONDS', 0, 0, 86400),
+    timeout: envInteger('TIMEOUT_ERROR_PAUSE_SECONDS', 0, 0, 86400),
+    server: envInteger('SERVER_ERROR_PAUSE_SECONDS', 0, 0, 86400),
+    invalid_content: envInteger('INVALID_CONTENT_PAUSE_SECONDS', 0, 0, 86400),
+    duplicate: envInteger('DUPLICATE_CONTENT_PAUSE_SECONDS', 0, 0, 86400),
+    unknown: envInteger('UNKNOWN_ERROR_PAUSE_SECONDS', 0, 0, 86400),
+    rate_limit: envInteger('RATE_LIMIT_ERROR_PAUSE_SECONDS', 0, 0, 86400),
+    client_forbidden: envInteger('CLIENT_FORBIDDEN_ERROR_PAUSE_SECONDS', 0, 0, 86400),
+    auth: envInteger('AUTH_ERROR_PAUSE_SECONDS', 0, 0, 86400),
+    local: envInteger('LOCAL_ERROR_PAUSE_SECONDS', 0, 0, 86400)
+  };
   const config = {
     concurrency: envInteger('RECOVERY_CONCURRENCY', 3, 1, 10),
     maxLaunches: envInteger('RECOVERY_MAX_LAUNCHES', 30, 1, 100),
@@ -618,8 +659,14 @@ function loadRuntimeConfig() {
       server: envChoice('SERVER_ERROR_ACTION', 'refill', ACTIONS),
       invalid_content: envChoice('INVALID_CONTENT_ACTION', 'refill', ACTIONS),
       duplicate: envChoice('DUPLICATE_CONTENT_ACTION', 'refill', ACTIONS),
-      unknown: envChoice('UNKNOWN_ERROR_ACTION', 'pause', ACTIONS)
-    }
+      unknown: envChoice('UNKNOWN_ERROR_ACTION', 'pause', ACTIONS),
+      rate_limit: envChoice('RATE_LIMIT_ERROR_ACTION', 'pause', ACTIONS),
+      client_forbidden: envChoice('CLIENT_FORBIDDEN_ERROR_ACTION', 'stop', ACTIONS),
+      auth: envChoice('AUTH_ERROR_ACTION', 'stop', ACTIONS),
+      local: envChoice('LOCAL_ERROR_ACTION', 'refill', ACTIONS)
+    },
+    pauseEnabled,
+    pauseSeconds
   };
   if (config.pauseMinSeconds > config.pauseMaxSeconds) throw new Error('recovery pause minimum cannot exceed maximum');
   if (config.rateLimitPauseMinSeconds > config.rateLimitPauseMaxSeconds) throw new Error('rate limit pause minimum cannot exceed maximum');
@@ -741,6 +788,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   try { process.exitCode = await runCli(); }
   catch (error) {
     process.stderr.write(`[recovery ${new Date().toISOString()}] fatal: ${error.stack || error.message}\n`);
-    process.exitCode = EXIT.POLICY_STOP;
+    process.exitCode = 1;
   }
 }

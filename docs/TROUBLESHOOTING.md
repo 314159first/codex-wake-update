@@ -150,7 +150,7 @@ grep -E '^ALLOWED_WINDOWS|^START_JITTER' /root/codex-poem.env
 
 ## 6. Codex 认证失败
 
-面板阶段可能是 `circuit_open`，日志可能包含 401、403、`INVALID_API_KEY` 或 `not logged in`。调度器会正常退出，systemd 不会自动反复启动。
+面板阶段通常会显示 `retrying`、`error_pause` 或账户池的恢复状态，日志可能包含 401、403、`INVALID_API_KEY` 或 `not logged in`。认证错误默认不会停止守护进程；是否等待由 `AUTH_ERROR_PAUSE_ENABLED` 和 `AUTH_ERROR_PAUSE_SECONDS` 决定。
 
 以服务用户检查：
 
@@ -165,7 +165,7 @@ HOME=/root CODEX_HOME=/root/.codex codex --version
 systemctl start codex-poem.service
 ```
 
-不要通过降低错误分类或无限重试掩盖认证问题。
+认证凭据无效时继续重试只会产生更多失败请求。建议先修复凭据；如果确实需要保持调度，打开认证错误暂停并设置一个明确的固定秒数。
 
 ## 7. 中转站拒绝客户端
 
@@ -175,7 +175,7 @@ systemctl start codex-poem.service
 This channel does not allow the current client
 ```
 
-状态阶段是 `client_blocked`。项目会停止，因为中转服务拒绝的是实际 `codex-tui` 客户端。
+该错误会被归类为 `client_forbidden`。项目仍保持真实 `codex-tui` 调用，不会切换成 `codex exec`；默认不暂停并继续重试，是否固定等待由 `CLIENT_FORBIDDEN_ERROR_PAUSE_ENABLED` 与 `CLIENT_FORBIDDEN_ERROR_PAUSE_SECONDS` 决定。
 
 处理方式：
 
@@ -192,12 +192,14 @@ This channel does not allow the current client
 
 ### 8.1 错误是否允许扩容
 
-只有可恢复错误会锁存并发。以下错误固定停止，不会扩容：
+默认情况下，所有上游错误都允许失败槽位继续补位；打开某类暂停开关时只会固定等待，不会停止账户：
 
-- 认证失败。
-- 中转拒绝客户端。
-- tmux、权限、路径、profile 或本机进程错误。
-- 会话 originator 不是 `codex-tui`。
+- 认证失败由 `AUTH_ERROR_PAUSE_*` 控制。
+- 中转拒绝客户端由 `CLIENT_FORBIDDEN_ERROR_PAUSE_*` 控制。
+- tmux、权限、路径、profile 或本机进程错误由 `LOCAL_ERROR_PAUSE_*` 控制。
+- 会话 originator 不是 `codex-tui` 时仍属于安全校验错误，不会接管该会话；清理 UUID 后继续使用同一任务补位。
+
+请在计划页面检查对应错误行的开关和秒数。关闭开关表示立即补位，开启后按填写的固定秒数等待；不存在“停止”按钮或指数退避。
 
 ### 8.2 最初探测占用了一次启动额度
 
@@ -216,11 +218,11 @@ MAX_WORKER_STARTS_PER_MINUTE=10
 
 ### 8.4 单批限制
 
-`RECOVERY_MAX_LAUNCHES` 过小或 `RECOVERY_MAX_SECONDS` 太短时，批次会先进入随机暂停。面板会显示当前批次启动数、截止时间和暂停时间。
+`RECOVERY_MAX_LAUNCHES` 过小或 `RECOVERY_MAX_SECONDS` 太短时，批次计数会立即重置，然后继续同一批槽位、任务和会话。它不会额外随机暂停；真正的错误暂停只由各类别开关控制。
 
 ### 8.5 429 限流
 
-429 会终止当前活动进程，并在 `RATE_LIMIT_PAUSE_MIN_SECONDS` 至 `RATE_LIMIT_PAUSE_MAX_SECONDS` 之间暂停。固定槽位和会话保留。
+429 会终止当前失败的 TUI 进程并释放该槽位。`RATE_LIMIT_ERROR_PAUSE_ENABLED=0` 时立即补位；开启后按 `RATE_LIMIT_ERROR_PAUSE_SECONDS` 固定等待，再恢复同一槽位和会话。它不会停止账户。
 
 ## 9. 为什么下一时间窗没有重新单进程探测
 
@@ -321,11 +323,11 @@ pgrep -a codex
 - 降低 `RECOVERY_CONCURRENCY`。
 - 降低 `MAX_WORKER_STARTS_PER_MINUTE`。
 - 增大启动错峰。
-- 增大 `RATE_LIMIT_PAUSE_MIN_SECONDS` 与 `RATE_LIMIT_PAUSE_MAX_SECONDS`。
+- 如果确实需要给 429 留出恢复窗口，打开 `RATE_LIMIT_ERROR_PAUSE_ENABLED` 并设置 `RATE_LIMIT_ERROR_PAUSE_SECONDS`。
 - 检查同一账号是否还有其他客户端消耗额度。
 - 向上游确认账号和通道限额。
 
-429 暂停范围不在当前 UI 中，且面板保存会恢复为 60 至 180 秒。长期自定义请同步修改 `lib/storage.mjs`。
+旧的 `RATE_LIMIT_PAUSE_MIN_SECONDS` / `RATE_LIMIT_PAUSE_MAX_SECONDS` 仅为旧配置兼容，当前 UI 和运行逻辑不再使用。
 
 ## 16. 测试失败
 

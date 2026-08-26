@@ -67,3 +67,68 @@ test('batch deletion validates every id before writing and expired trash is purg
   assert.equal((await store.list({ trash: true })).total, 0);
   assert.match(await fs.readFile(path.join(accountRoot, 'history', 'audit.jsonl'), 'utf8'), /"action":"trash-expired"/u);
 });
+
+test('batch restore and purge validate all selected records across multiple dates', async (t) => {
+  const accountRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'codex-history-batch-restore-'));
+  t.after(() => fs.rm(accountRoot, { recursive: true, force: true }));
+  const account = {
+    id: '66666666-6666-4666-8666-666666666666', name: '账户 C', keyFingerprint: 'abcdef654321',
+    baseUrl: 'https://relay.example', model: 'gpt-test', cliVersion: '0.149.0'
+  };
+  const ids = ['77777777-7777-4777-8777-777777777777', '88888888-8888-4888-8888-888888888888'];
+  let sequence = 0;
+  const store = new AccountHistoryStore({
+    accountRoot, account,
+    now: () => new Date('2026-06-03T00:00:00.000Z'),
+    randomUUID: () => ids[sequence++]
+  });
+  await store.init();
+  const first = await store.append({ taskId: 1, taskName: '任务一', content: '第一天内容', createdAt: '2026-06-01T00:00:00.000Z' });
+  const second = await store.append({ taskId: 2, taskName: '任务二', content: '第二天内容', createdAt: '2026-06-02T00:00:00.000Z' });
+  await store.removeMany([first.id, second.id], { actor: 'admin' });
+
+  await assert.rejects(store.restoreMany([first.id, 'missing-record-id'], { actor: 'admin' }), { apiCode: 'HISTORY_NOT_FOUND' });
+  assert.equal((await store.list()).total, 0);
+  assert.equal((await store.list({ trash: true })).total, 2);
+
+  const restored = await store.restoreMany([first.id, second.id], { actor: 'admin' });
+  assert.equal(restored.length, 2);
+  assert.ok(restored.every((record) => record.revision === 2 && !Object.hasOwn(record, 'deletedAt')));
+  assert.equal((await store.list()).total, 2);
+  assert.equal((await store.list({ trash: true })).total, 0);
+  assert.match(await fs.readFile(path.join(accountRoot, 'history.tsv'), 'utf8'), /第一天内容/u);
+  assert.match(await fs.readFile(path.join(accountRoot, 'output', 'codex-daily-2026-06-01.txt'), 'utf8'), /第一天内容/u);
+  assert.match(await fs.readFile(path.join(accountRoot, 'output', 'codex-daily-2026-06-02.txt'), 'utf8'), /第二天内容/u);
+
+  await store.removeMany([first.id, second.id], { actor: 'admin' });
+  await assert.rejects(store.purgeMany([first.id, 'missing-record-id'], { actor: 'admin' }), { apiCode: 'HISTORY_NOT_FOUND' });
+  assert.equal((await store.list({ trash: true })).total, 2);
+  const purged = await store.purgeMany([first.id, second.id], { actor: 'admin' });
+  assert.deepEqual(purged, [{ id: first.id }, { id: second.id }]);
+  assert.equal((await store.list({ trash: true })).total, 0);
+  const audit = await fs.readFile(path.join(accountRoot, 'history', 'audit.jsonl'), 'utf8');
+  assert.match(audit, /"action":"batch-restored"/u);
+  assert.match(audit, /"action":"batch-purged"/u);
+});
+
+test('batch restore detects an active ID conflict before changing the trash', async (t) => {
+  const accountRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'codex-history-batch-conflict-'));
+  t.after(() => fs.rm(accountRoot, { recursive: true, force: true }));
+  const account = {
+    id: '99999999-9999-4999-8999-999999999999', name: '账户 D', keyFingerprint: 'abcdef987654',
+    baseUrl: 'https://relay.example', model: 'gpt-test', cliVersion: '0.149.0'
+  };
+  const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const store = new AccountHistoryStore({ accountRoot, account, randomUUID: () => id });
+  await store.init();
+  const record = await store.append({ taskId: 1, taskName: '冲突任务', content: '冲突内容' });
+  await store.remove(record.id, { actor: 'admin' });
+  const trashFile = path.join(accountRoot, 'history', 'trash', `${record.date}.jsonl`);
+  const activeFile = path.join(accountRoot, 'history', 'records', `${record.date}.jsonl`);
+  const [trashed] = (await fs.readFile(trashFile, 'utf8')).trim().split('\n').map(JSON.parse);
+  await fs.writeFile(activeFile, `${JSON.stringify({ ...trashed, deletedAt: undefined, deletedBy: undefined })}\n`);
+
+  await assert.rejects(store.restoreMany([record.id], { actor: 'admin' }), { apiCode: 'HISTORY_ALREADY_EXISTS' });
+  assert.equal((await store.list({ trash: true })).total, 1);
+  assert.equal((await store.list()).total, 1);
+});

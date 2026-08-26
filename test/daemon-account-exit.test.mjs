@@ -5,18 +5,27 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 
-async function runDaemon(configFile, env = {}) {
+async function startDaemon(configFile, env = {}) {
   const daemon = path.resolve('bin/codex_poem_daemon.sh');
-  return new Promise((resolve, reject) => {
-    const child = spawn('bash', [daemon], { env: { ...process.env, CONFIG_FILE: configFile, ...env }, stdio: ['ignore', 'ignore', 'pipe'] });
-    let stderr = '';
-    child.stderr.on('data', (chunk) => { stderr += chunk; });
-    child.once('error', reject);
-    child.once('close', (code, signal) => resolve({ code, signal, stderr }));
-  });
+  const child = spawn('bash', [daemon], { env: { ...process.env, CONFIG_FILE: configFile, ...env }, stdio: ['ignore', 'ignore', 'pipe'] });
+  let stderr = '';
+  child.stderr.on('data', (chunk) => { stderr += chunk; });
+  return { child, get stderr() { return stderr; } };
 }
 
-test('account daemon exposes terminal auth status while the legacy daemon still exits cleanly', async (t) => {
+async function waitForStatus(file, predicate = () => true, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const value = JSON.parse(await fs.readFile(file, 'utf8'));
+      if (value.phase && predicate(value)) return value;
+    } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error('timed out waiting for daemon status');
+}
+
+test('authentication errors keep both account and legacy daemons alive until manually stopped', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codex-daemon-account-exit-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const fakeRunner = path.join(dir, 'fake-runner.sh');
@@ -68,8 +77,23 @@ INVALID_CONTENT_ACTION=refill
 DUPLICATE_CONTENT_ACTION=refill
 UNKNOWN_ERROR_ACTION=pause
 `);
-  const account = await runDaemon(configFile, { CODEX_ACCOUNT_ID: '11111111-1111-4111-8111-111111111111' });
-  assert.equal(account.code, 78, account.stderr);
-  const legacy = await runDaemon(configFile);
-  assert.equal(legacy.code, 0, legacy.stderr);
+  const statusFile = path.join(dir, 'status.json');
+  const account = await startDaemon(configFile, {
+    CODEX_ACCOUNT_ID: '11111111-1111-4111-8111-111111111111',
+    AUTH_ERROR_PAUSE_ENABLED: '1',
+    AUTH_ERROR_PAUSE_SECONDS: '1'
+  });
+  await waitForStatus(statusFile, (value) => value.phase === 'error_pause');
+  account.child.kill('SIGTERM');
+  const accountExit = await new Promise((resolve) => account.child.once('close', resolve));
+  assert.equal(accountExit, 0, account.stderr);
+
+  const legacy = await startDaemon(configFile, {
+    AUTH_ERROR_PAUSE_ENABLED: '0',
+    AUTH_ERROR_PAUSE_SECONDS: '0'
+  });
+  await waitForStatus(statusFile, (value) => value.phase === 'retrying');
+  legacy.child.kill('SIGTERM');
+  const legacyExit = await new Promise((resolve) => legacy.child.once('close', resolve));
+  assert.equal(legacyExit, 0, legacy.stderr);
 });

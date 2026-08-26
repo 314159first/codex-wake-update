@@ -119,6 +119,14 @@ test('account data APIs isolate history and logs while supporting edits, trash, 
   const batchResponse = await request(`/api/accounts/${first.id}/history/batch-delete`, { method: 'POST', body: { ids: [secondRecord.id, thirdRecord.id] } });
   assert.equal(batchResponse.status, 200);
   assert.equal((await batchResponse.json()).removed.length, 2);
+  const batchRestoreResponse = await request(`/api/accounts/${first.id}/history/batch-restore`, { method: 'POST', body: { ids: [secondRecord.id, thirdRecord.id] } });
+  assert.equal(batchRestoreResponse.status, 200);
+  assert.equal((await batchRestoreResponse.json()).restored.length, 2);
+  assert.equal((await request(`/api/accounts/${first.id}/history/batch-delete`, { method: 'POST', body: { ids: [secondRecord.id, thirdRecord.id] } })).status, 200);
+  const batchPurgeResponse = await request(`/api/accounts/${first.id}/history/batch-purge`, { method: 'DELETE', body: { ids: [secondRecord.id, thirdRecord.id] } });
+  assert.equal(batchPurgeResponse.status, 200);
+  assert.equal((await batchPurgeResponse.json()).purged.length, 2);
+  assert.equal((await (await request(`/api/accounts/${first.id}/history-trash?limit=20`)).json()).total, 0);
 
   const globalLogs = await (await request('/api/logs?accountId=all&limit=100')).json();
   assert.deepEqual(new Set(globalLogs.items.map((item) => item.accountName)), new Set(['账户 A', '账户 B']));
