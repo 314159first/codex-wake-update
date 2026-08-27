@@ -143,11 +143,22 @@ function eventErrorText(error) {
   return String(error);
 }
 
-async function waitForTaskComplete({ sessionFile, initialOffset, childClosed, deadlineMs, signal, pollIntervalMs }) {
+async function waitForTaskComplete({
+  sessionFile,
+  initialOffset,
+  childClosed,
+  startupDeadlineMs,
+  taskTimeoutMs,
+  signal,
+  pollIntervalMs
+}) {
   let offset = initialOffset;
   let carry = '';
   let lastError = '';
-  while (Date.now() < deadlineMs) {
+  let taskStartedAt = null;
+  let taskTurnId = null;
+
+  async function readNewEvents() {
     let buffer;
     try { buffer = await fs.readFile(sessionFile); }
     catch (error) {
@@ -161,21 +172,46 @@ async function waitForTaskComplete({ sessionFile, initialOffset, childClosed, de
       carry = parsed.remainder;
       for (const row of parsed.events) {
         if (row?.type !== 'event_msg' || !row.payload) continue;
+        if (row.payload.type === 'task_started' && taskStartedAt === null) {
+          // The TUI has accepted this turn. The configured timeout applies from here.
+          taskStartedAt = Date.now();
+          taskTurnId = row.payload.turn_id || null;
+        }
         if (row.payload.type === 'task_complete') {
           return {
             completed: true,
             raw: String(row.payload.last_agent_message || ''),
             error: eventErrorText(row.payload.error),
-            turnId: row.payload.turn_id || null
+            turnId: row.payload.turn_id || taskTurnId,
+            taskStartedAt
           };
         }
         if (row.payload.type === 'error') lastError = eventErrorText(row.payload.message || row.payload.error || 'Codex reported an error');
       }
     }
-    if (childClosed()) return { completed: false, error: lastError };
-    await sleep(pollIntervalMs, signal);
+    return null;
   }
-  return { completed: false, timedOut: true, error: lastError };
+
+  while (true) {
+    const completed = await readNewEvents();
+    if (completed) return completed;
+
+    const deadlineMs = taskStartedAt === null ? startupDeadlineMs : taskStartedAt + taskTimeoutMs;
+    if (Date.now() >= deadlineMs) {
+      // Read once more at the boundary so a completion already written to JSONL wins.
+      const finalCompletion = await readNewEvents();
+      if (finalCompletion) return finalCompletion;
+      return {
+        completed: false,
+        timedOut: true,
+        timeoutStage: taskStartedAt === null ? 'startup' : 'task',
+        taskStartedAt,
+        error: lastError
+      };
+    }
+    if (childClosed()) return { completed: false, error: lastError, taskStartedAt };
+    await sleep(Math.min(pollIntervalMs, Math.max(1, deadlineMs - Date.now())), signal);
+  }
 }
 
 function makeTuiCommand({ codexBin, cwd, prompt, sessionId, profileName }) {
@@ -277,7 +313,8 @@ export function createCodexTuiRunner({
     const initialOffset = sessionFile ? (await fs.stat(sessionFile).catch(() => ({ size: 0 }))).size : 0;
     const prompt = String(task.prompt || '');
     const startedAt = Date.now();
-    const deadlineMs = startedAt + timeoutSeconds * 1000;
+    const startupTimeoutSeconds = Math.max(60, timeoutSeconds);
+    const startupDeadlineMs = startedAt + startupTimeoutSeconds * 1000;
     const suffix = crypto.randomBytes(4).toString('hex');
     const profileName = `codex-wake-${safeGeneration.slice(0, 8)}-${safeSlot.slice(0, 20)}-${suffix}`;
     const profileFile = path.join(codexHome, `${profileName}.config.toml`);
@@ -362,7 +399,7 @@ export function createCodexTuiRunner({
     try {
       if (!sessionFile) {
         const found = await discoverSession({
-          sessionsRoot, cwd, previousFiles, childClosed: () => closed, deadlineMs, signal, pollIntervalMs
+          sessionsRoot, cwd, previousFiles, childClosed: () => closed, deadlineMs: startupDeadlineMs, signal, pollIntervalMs
         });
         if (found) {
           sessionFile = found.file;
@@ -387,7 +424,8 @@ export function createCodexTuiRunner({
         sessionFile,
         initialOffset: sessionId && initialOffset ? initialOffset : 0,
         childClosed: () => closed,
-        deadlineMs,
+        startupDeadlineMs,
+        taskTimeoutMs: timeoutSeconds * 1000,
         signal,
         pollIntervalMs
       });
@@ -402,10 +440,16 @@ export function createCodexTuiRunner({
         }
         return { status: 'success', raw: completed.raw, sessionId, sessionFile, turnId: completed.turnId };
       }
-      const timedOut = completed.timedOut || Date.now() >= deadlineMs;
+      const timedOut = completed.timedOut;
       await refreshTerminal();
-      const detail = completed.error || spawnError?.message || lastLogLines(transcript) || `Codex TUI exited with ${closeCode ?? 'unknown status'}`;
       const category = classifyFailure(`${completed.error || ''}\n${transcript}`, { timedOut, spawnError });
+      const timeoutDetail = completed.timeoutStage === 'startup'
+        ? `Codex TUI did not start a task within ${startupTimeoutSeconds} seconds`
+        : `Codex TUI task exceeded the ${timeoutSeconds}-second timeout after task_started`;
+      const detail = completed.error
+        || spawnError?.message
+        || (timedOut && category === 'timeout' ? timeoutDetail : lastLogLines(transcript))
+        || `Codex TUI exited with ${closeCode ?? 'unknown status'}`;
       log(`${slotId} task ${task.id} failed (${category}): ${clampText(detail)}`);
       return { status: 'error', category, detail: clampText(detail), sessionId, sessionFile };
     } catch (error) {

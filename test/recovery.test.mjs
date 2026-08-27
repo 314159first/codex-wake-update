@@ -336,7 +336,13 @@ if (mode === 'resume') {
 fs.appendFileSync(calls, JSON.stringify({ mode, id, taskId, cwd, args, hasExec: args.includes('exec'), term: process.env.TERM }) + '\\n');
 const message = process.env.FAKE_ONCE === '1' ? 'serial TUI result' : mode === 'resume' ? 'TUI resumed task ' + taskId : 'unexpected status 503 Service Unavailable';
 if (process.env.FAKE_STALE_TRANSCRIPT === '1') console.log('Unexpected status 503 Service Unavailable');
-setTimeout(() => fs.appendFileSync(file, JSON.stringify({ type: 'event_msg', payload: { type: 'task_complete', turn_id: crypto.randomUUID(), last_agent_message: message } }) + '\\n'), 40);
+const taskStartDelayMs = Number(process.env.FAKE_TASK_START_DELAY_MS || 1);
+const taskCompleteDelayMs = Number(process.env.FAKE_TASK_COMPLETE_DELAY_MS || 40);
+setTimeout(() => {
+  const turnId = crypto.randomUUID();
+  fs.appendFileSync(file, JSON.stringify({ type: 'event_msg', payload: { type: 'task_started', turn_id: turnId } }) + '\\n');
+  setTimeout(() => fs.appendFileSync(file, JSON.stringify({ type: 'event_msg', payload: { type: 'task_complete', turn_id: turnId, last_agent_message: message } }) + '\\n'), taskCompleteDelayMs);
+}, taskStartDelayMs);
 setInterval(() => {}, 1000);
 `, { mode: 0o755 });
   await fs.writeFile(taskFile, '1|task one|first hint\n2|task two|second hint\n3|task three|third hint\n');
@@ -421,4 +427,19 @@ setInterval(() => {}, 1000);
   assert.equal(serialRun.hasExec, false);
   assert.equal(serialRun.term, 'xterm-256color');
   assert.ok(finalCalls.some((call) => call.mode === 'delete' && call.id === serialRun.id));
+
+  const delayedStart = await execWithInput(process.execPath, [path.resolve('bin/codex_tui_runner.mjs'), '--once'], {
+    env: {
+      ...env,
+      FAKE_ONCE: '1',
+      FAKE_TASK_START_DELAY_MS: '1200',
+      FAKE_TASK_COMPLETE_DELAY_MS: '100',
+      CODEX_TIMEOUT_SECONDS: '1',
+      CODEX_TUI_WORK_DIR: path.join(dir, 'delayed-start-tui')
+    },
+    input: 'serial prompt',
+    timeout: 10000
+  });
+  assert.equal(delayedStart.code, 0, delayedStart.stderr);
+  assert.equal(delayedStart.stdout.trim(), 'serial TUI result');
 });
