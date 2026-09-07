@@ -45,4 +45,16 @@ test('frontend literal id references exist and account data controls have stable
   assert.match(script, /function splitLogLine/u);
   assert.match(html, /记录时间统一按北京时间 UTC\+8 显示/u);
   assert.match(html, /面板时间按北京时间 UTC\+8 显示/u);
+  assert.match(script, /const DEFAULT_API_ACCOUNT_MODEL = 'gpt-6-astra';/u);
+  assert.match(html, /id="api-account-model"[^>]+placeholder="gpt-6-astra"/u);
+});
+
+test('web deployment unit uses the documented workspace paths', async () => {
+  const unit = await fs.readFile(path.join(ROOT, 'deploy', 'codex-poem-web.service'), 'utf8');
+  assert.match(unit, /^WorkingDirectory=\/root\/codex_wake$/mu);
+  assert.match(unit, /^Environment=PANEL_TLS_CERT=\/root\/codex_wake\/certs\/server\.crt$/mu);
+  assert.match(unit, /^Environment=PANEL_TLS_KEY=\/root\/codex_wake\/certs\/server\.key$/mu);
+  assert.match(unit, /^Environment=PANEL_AUTH_FILE=\/root\/codex_wake\/data\/auth\.json$/mu);
+  assert.match(unit, /^ExecStart=\/usr\/bin\/node \/root\/codex_wake\/server\.mjs$/mu);
+  assert.doesNotMatch(unit, /\/root\/codex-poem-web/u);
 });

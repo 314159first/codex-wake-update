@@ -52,11 +52,11 @@ server.mjs                    HTTPS 服务入口
 
 ## 部署
 
-以下命令以安装到 `/root/codex-poem-web` 为例：
+以下命令以安装到 `/root/codex_wake` 为例：
 
 ```bash
-git clone https://github.com/314159first/codex-wake-update.git /root/codex-poem-web
-cd /root/codex-poem-web
+git clone https://github.com/314159first/codex-wake-update.git /root/codex_wake
+cd /root/codex_wake
 
 bin/install_runtime.sh
 mkdir -p data certs
@@ -69,12 +69,12 @@ mkdir -p data certs
 多账户服务不跟随系统中的 Codex 自动升级。先找到当前安装的原生 Codex 二进制，并固定到独立目录：
 
 ```bash
-CODEX_VERSION=0.149.0
+CODEX_VERSION=0.153.4
 CODEX_NATIVE="$(find -L /opt/codex-cli/current/node_modules "$(npm root -g)" -type f -path '*/vendor/*/bin/codex' -perm /111 2>/dev/null | head -n 1)"
 bin/install_pinned_codex.sh "$CODEX_NATIVE" "$CODEX_VERSION"
 ```
 
-安装器会核对版本，并把 native 二进制所在的平台 runtime bundle（包括 `codex-code-mode-host`、内置 `rg` 和沙箱资源）按原相对布局复制到 `/opt/codex-wake/cli/0.149.0/`，再为全部运行时文件生成 SHA-256 清单。它不会覆盖已存在的同版本目录。Web 服务启动时会把现有账户的版本标记校准为当前固定 CLI；账户“真实测试”成功时也会再次校准。人工会话继续使用 `/usr/local/bin/codex`；不要把它改成固定版本路径。Codex CLI 的官方安装与更新方式见 [OpenAI Codex CLI 文档](https://developers.openai.com/codex/cli)。
+安装器会核对版本，并把 native 二进制所在的平台 runtime bundle（包括 `codex-code-mode-host`、内置 `rg` 和沙箱资源）按原相对布局复制到 `/opt/codex-wake/cli/0.153.4/`，再为全部运行时文件生成 SHA-256 清单。它不会覆盖已存在的同版本目录。Web 服务启动时会把现有账户的版本标记校准为当前固定 CLI；账户“真实测试”成功时也会再次校准。人工会话继续使用 `/usr/local/bin/codex`；不要把它改成固定版本路径。Codex CLI 的官方安装与更新方式见 [OpenAI Codex CLI 文档](https://developers.openai.com/codex/cli)。
 
 生成自签名证书。把示例 IP 换成服务器公网 IP：
 
@@ -89,7 +89,7 @@ chmod 0600 certs/server.key
 创建初始管理员账号，密码至少 12 位：
 
 ```bash
-PANEL_AUTH_FILE=/root/codex-poem-web/data/auth.json \
+PANEL_AUTH_FILE=/root/codex_wake/data/auth.json \
 PANEL_USERNAME=admin \
 PANEL_INITIAL_PASSWORD='替换为强密码' \
 npm run create-auth
@@ -247,7 +247,7 @@ journalctl -u 'codex-wake-account@<UUID>.service' -n 100 --no-pager
 更新代码后，重新复制守护脚本和服务文件，再重启对应服务：
 
 ```bash
-cd /root/codex-poem-web
+cd /root/codex_wake
 git pull --ff-only
 bin/install_runtime.sh
 systemctl restart codex-poem-web.service

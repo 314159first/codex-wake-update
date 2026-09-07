@@ -5,8 +5,8 @@
 以下路径与仓库自带 systemd 文件一致：
 
 ```bash
-git clone https://github.com/314159first/codex-wake-update.git /root/codex-poem-web
-cd /root/codex-poem-web
+git clone https://github.com/314159first/codex-wake-update.git /root/codex_wake
+cd /root/codex_wake
 
 bin/install_runtime.sh
 ```
@@ -18,7 +18,7 @@ bin/install_runtime.sh
 固定 CLI：
 
 ```bash
-CODEX_VERSION=0.149.0
+CODEX_VERSION=0.153.4
 CODEX_NATIVE="$(find -L /opt/codex-cli/current/node_modules "$(npm root -g)" -type f -path '*/vendor/*/bin/codex' -perm /111 2>/dev/null | head -n 1)"
 bin/install_pinned_codex.sh "$CODEX_NATIVE" "$CODEX_VERSION"
 /opt/codex-wake/cli/$CODEX_VERSION/codex --version
@@ -43,7 +43,7 @@ systemctl enable --now codex-poem-web.service
 ```bash
 BACKUP_DIR="/root/codex-wake-backup-$(date +%Y%m%d-%H%M%S)"
 install -d -m 0700 "$BACKUP_DIR"
-cp -a /root/codex-poem-web "$BACKUP_DIR/source"
+cp -a /root/codex_wake "$BACKUP_DIR/source"
 cp -a /root/codex-wake-runtime "$BACKUP_DIR/runtime"
 cp -a /root/.local/share/codex-wake "$BACKUP_DIR/accounts"
 cp -a /root/codex-poem.env /root/codex_task_types.txt "$BACKUP_DIR/"

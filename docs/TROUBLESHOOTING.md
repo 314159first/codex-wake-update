@@ -36,15 +36,15 @@ ENOENT ... certs/server.key
 
 ```bash
 systemctl cat codex-poem-web.service
-ls -l /root/codex-poem-web/certs/server.crt
-ls -l /root/codex-poem-web/certs/server.key
-openssl x509 -in /root/codex-poem-web/certs/server.crt -noout -subject -dates
+ls -l /root/codex_wake/certs/server.crt
+ls -l /root/codex_wake/certs/server.key
+openssl x509 -in /root/codex_wake/certs/server.crt -noout -subject -dates
 ```
 
 私钥应只有 root 可读：
 
 ```bash
-chmod 0600 /root/codex-poem-web/certs/server.key
+chmod 0600 /root/codex_wake/certs/server.key
 ```
 
 ### 2.2 认证文件不存在
@@ -54,15 +54,15 @@ chmod 0600 /root/codex-poem-web/certs/server.key
 创建认证文件：
 
 ```bash
-cd /root/codex-poem-web
+cd /root/codex_wake
 read -rsp 'Panel password: ' PANEL_PASSWORD
 printf '\n'
-PANEL_AUTH_FILE=/root/codex-poem-web/data/auth.json \
+PANEL_AUTH_FILE=/root/codex_wake/data/auth.json \
 PANEL_USERNAME=admin \
 PANEL_INITIAL_PASSWORD="$PANEL_PASSWORD" \
 npm run create-auth
 unset PANEL_PASSWORD
-chmod 0600 /root/codex-poem-web/data/auth.json
+chmod 0600 /root/codex_wake/data/auth.json
 systemctl restart codex-poem-web.service
 ```
 

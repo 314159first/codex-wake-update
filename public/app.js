@@ -3,6 +3,7 @@
 
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+  const DEFAULT_API_ACCOUNT_MODEL = 'gpt-6-astra';
   const state = {
     csrfToken: '',
     username: '',
@@ -1085,7 +1086,7 @@
     $('#api-account-dialog-title').textContent = account ? '编辑账户' : '添加账户';
     $('#api-account-name').value = account?.name || '';
     $('#api-account-base-url').value = account?.baseUrl || '';
-    $('#api-account-model').value = account?.model || 'gpt-5.6-sol';
+    $('#api-account-model').value = account?.model || DEFAULT_API_ACCOUNT_MODEL;
     $('#api-account-key-field').hidden = Boolean(account);
     $('#api-account-key').required = !account;
     $('#api-account-key').value = '';

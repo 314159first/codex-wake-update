@@ -7,17 +7,17 @@ After=network-online.target
 Type=simple
 User=root
 Group=root
-WorkingDirectory=/root/codex-poem-web
+WorkingDirectory=/root/codex_wake
 Environment=NODE_ENV=production
 Environment=PANEL_HOST=0.0.0.0
 Environment=PANEL_PORT=443
 Environment=PANEL_USERNAME=admin
-Environment=PANEL_TLS_CERT=/root/codex-poem-web/certs/server.crt
-Environment=PANEL_TLS_KEY=/root/codex-poem-web/certs/server.key
-Environment=PANEL_AUTH_FILE=/root/codex-poem-web/data/auth.json
+Environment=PANEL_TLS_CERT=/root/codex_wake/certs/server.crt
+Environment=PANEL_TLS_KEY=/root/codex_wake/certs/server.key
+Environment=PANEL_AUTH_FILE=/root/codex_wake/data/auth.json
 Environment=CODEX_ACCOUNTS_ROOT=/root/.local/share/codex-wake/accounts
-Environment=CODEX_WAKE_CODEX_BIN=/opt/codex-wake/cli/0.149.0/codex
-ExecStart=/usr/bin/node /root/codex-poem-web/server.mjs
+Environment=CODEX_WAKE_CODEX_BIN=/opt/codex-wake/cli/0.153.4/codex
+ExecStart=/usr/bin/node /root/codex_wake/server.mjs
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=15

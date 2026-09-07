@@ -24,7 +24,7 @@ install -d -m 0700 "$codex_home/sessions" "$account_root/tui" "$account_root/out
 export HOME=/root
 export CODEX_HOME="$codex_home"
 export CONFIG_FILE="${CODEX_SHARED_CONFIG_FILE:-/root/codex-poem.env}"
-export CODEX_BIN="${CODEX_WAKE_CODEX_BIN:-/opt/codex-wake/cli/0.149.0/codex}"
+export CODEX_BIN="${CODEX_WAKE_CODEX_BIN:-/opt/codex-wake/cli/0.153.4/codex}"
 export NODE_BIN="${CODEX_WAKE_NODE_BIN:-/usr/bin/node}"
 export RECOVERY_HELPER="${CODEX_WAKE_RECOVERY_HELPER:-/root/codex_recovery_pool.mjs}"
 export TUI_RUNNER="${CODEX_WAKE_TUI_RUNNER:-/root/codex_tui_runner.mjs}"

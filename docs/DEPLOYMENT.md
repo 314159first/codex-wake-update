@@ -2,7 +2,7 @@
 
 > 本文保留了完整的系统依赖、TLS 和诊断背景，其中直接启用 `codex-poem.service`、共用 `/root/.codex` 的步骤属于旧单账户兼容模式。当前新部署请先按 [README](../README.md) 使用 `bin/install_runtime.sh` 和固定 Codex CLI，再从面板添加账户或事务化导入服务器原账号。迁移完成后只操作 `codex-wake-account@<UUID>.service`，不要重新启用旧服务。升级与回滚以 [OPERATIONS.md](OPERATIONS.md) 为准。
 
-本文从一台新 Linux 服务器开始，说明如何安装、验收、更新和移除 Codex Wake。默认部署使用 root、systemd 和 `/root/codex-poem-web`，与仓库内的 service 模板一致。
+本文从一台新 Linux 服务器开始，说明如何安装、验收、更新和移除 Codex Wake。默认部署使用 root、systemd 和 `/root/codex_wake`，与仓库内的 service 模板一致。
 
 ## 1. 部署前检查
 
@@ -13,7 +13,7 @@
 - Ubuntu Server 22.04 或 24.04。
 - systemd 作为 init 系统。
 - Node.js 20+。
-- Codex CLI 0.149.0。当前实现依赖交互式 TUI、`resume`、`delete --force`、`--no-alt-screen` 和会话 JSONL 格式，并固定完整平台 runtime bundle。
+- Codex CLI 0.153.4。当前实现依赖交互式 TUI、`resume`、`delete --force`、`--no-alt-screen` 和会话 JSONL 格式，并固定完整平台 runtime bundle。
 - `/usr/bin/tmux`。
 - root 用户。
 
@@ -23,7 +23,7 @@
 
 | 路径 | 用途 | 是否进入 Git |
 | --- | --- | --- |
-| `/root/codex-poem-web` | Git 工作树和 Web 面板 | 是，只有源码 |
+| `/root/codex_wake` | Git 工作树和 Web 面板 | 是，只有源码 |
 | `/root/codex-poem.env` | 守护配置 | 否 |
 | `/root/codex_task_types.txt` | 实际任务池 | 否 |
 | `/root/codex_poem_daemon.sh` | systemd 启动的主脚本 | 从仓库安装 |
@@ -34,8 +34,8 @@
 | `/root/.local/state/codex-poem/recovery.json` | 固定槽位恢复状态 | 否 |
 | `/root/.local/state/codex-poem/tui` | 隔离 TUI 工作目录 | 否 |
 | `/run/codex-poem/status.json` | 面板实时状态 | 否，重启可重建 |
-| `/root/codex-poem-web/data/auth.json` | 面板账号密码哈希 | 否 |
-| `/root/codex-poem-web/certs/` | TLS 证书与私钥 | 否 |
+| `/root/codex_wake/data/auth.json` | 面板账号密码哈希 | 否 |
+| `/root/codex_wake/certs/` | TLS 证书与私钥 | 否 |
 | `/root/.codex` | Codex 配置、凭据和会话 | 否，严禁复制进仓库 |
 
 ### 1.3 时区
@@ -140,8 +140,8 @@ codex login status
 ## 4. 获取源码
 
 ```bash
-git clone https://github.com/314159first/codex-wake-update.git /root/codex-poem-web
-cd /root/codex-poem-web
+git clone https://github.com/314159first/codex-wake-update.git /root/codex_wake
+cd /root/codex_wake
 ```
 
 先检查仓库内容中没有运行凭据：
@@ -165,7 +165,7 @@ node --check bin/codex_tui_runner.mjs
 ## 5. 安装调度文件
 
 ```bash
-cd /root/codex-poem-web
+cd /root/codex_wake
 install -m 0755 bin/codex_poem_daemon.sh /root/codex_poem_daemon.sh
 install -m 0755 bin/codex_recovery_pool.mjs /root/codex_recovery_pool.mjs
 install -m 0755 bin/codex_tui_runner.mjs /root/codex_tui_runner.mjs
@@ -187,8 +187,8 @@ fi
 ```bash
 install -d -m 0700 /root/.local/state/codex-poem
 install -d -m 0700 /root/.local/state/codex-poem/tui
-install -d -m 0700 /root/codex-poem-web/data
-install -d -m 0700 /root/codex-poem-web/certs
+install -d -m 0700 /root/codex_wake/data
+install -d -m 0700 /root/codex_wake/certs
 ```
 
 编辑配置：
@@ -231,12 +231,12 @@ Web 服务强制使用 TLS。缺少证书时不会启动。
 ```bash
 PANEL_IP=203.0.113.10
 openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 365 \
-  -keyout /root/codex-poem-web/certs/server.key \
-  -out /root/codex-poem-web/certs/server.crt \
+  -keyout /root/codex_wake/certs/server.key \
+  -out /root/codex_wake/certs/server.crt \
   -subj "/CN=${PANEL_IP}" \
   -addext "subjectAltName=IP:${PANEL_IP}"
-chmod 0600 /root/codex-poem-web/certs/server.key
-chmod 0644 /root/codex-poem-web/certs/server.crt
+chmod 0600 /root/codex_wake/certs/server.key
+chmod 0644 /root/codex_wake/certs/server.crt
 ```
 
 ### 6.2 域名自签名证书
@@ -244,11 +244,11 @@ chmod 0644 /root/codex-poem-web/certs/server.crt
 ```bash
 PANEL_DOMAIN=codex.example.com
 openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 365 \
-  -keyout /root/codex-poem-web/certs/server.key \
-  -out /root/codex-poem-web/certs/server.crt \
+  -keyout /root/codex_wake/certs/server.key \
+  -out /root/codex_wake/certs/server.crt \
   -subj "/CN=${PANEL_DOMAIN}" \
   -addext "subjectAltName=DNS:${PANEL_DOMAIN}"
-chmod 0600 /root/codex-poem-web/certs/server.key
+chmod 0600 /root/codex_wake/certs/server.key
 ```
 
 ### 6.3 正式证书
@@ -271,15 +271,15 @@ systemctl restart codex-poem-web.service
 认证文件只存储用户名和 scrypt 密码哈希，不存储明文密码。
 
 ```bash
-cd /root/codex-poem-web
+cd /root/codex_wake
 read -rsp 'Panel password: ' PANEL_PASSWORD
 printf '\n'
-PANEL_AUTH_FILE=/root/codex-poem-web/data/auth.json \
+PANEL_AUTH_FILE=/root/codex_wake/data/auth.json \
 PANEL_USERNAME=admin \
 PANEL_INITIAL_PASSWORD="$PANEL_PASSWORD" \
 npm run create-auth
 unset PANEL_PASSWORD
-chmod 0600 /root/codex-poem-web/data/auth.json
+chmod 0600 /root/codex_wake/data/auth.json
 ```
 
 密码必须为 12 至 256 个字符。不要长期把 `PANEL_INITIAL_PASSWORD` 写进 systemd 单元。首次创建后，日常修改密码在面板“账号设置”完成。
@@ -287,7 +287,7 @@ chmod 0600 /root/codex-poem-web/data/auth.json
 ## 8. 安装 systemd 单元
 
 ```bash
-cd /root/codex-poem-web
+cd /root/codex_wake
 install -m 0644 deploy/codex-poem.service /etc/systemd/system/codex-poem.service
 install -m 0644 deploy/codex-poem-web.service /etc/systemd/system/codex-poem-web.service
 systemctl daemon-reload
@@ -375,12 +375,12 @@ Web 服务前台诊断：
 
 ```bash
 systemctl stop codex-poem-web.service
-cd /root/codex-poem-web
+cd /root/codex_wake
 PANEL_HOST=127.0.0.1 \
 PANEL_PORT=8787 \
-PANEL_TLS_CERT=/root/codex-poem-web/certs/server.crt \
-PANEL_TLS_KEY=/root/codex-poem-web/certs/server.key \
-PANEL_AUTH_FILE=/root/codex-poem-web/data/auth.json \
+PANEL_TLS_CERT=/root/codex_wake/certs/server.crt \
+PANEL_TLS_KEY=/root/codex_wake/certs/server.key \
+PANEL_AUTH_FILE=/root/codex_wake/data/auth.json \
 node server.mjs
 ```
 
@@ -395,7 +395,7 @@ systemctl start codex-poem-web.service
 先查看版本差异和运行状态：
 
 ```bash
-cd /root/codex-poem-web
+cd /root/codex_wake
 git status --short
 git fetch --all --prune
 git log --oneline HEAD..@{upstream}
@@ -432,7 +432,7 @@ systemctl restart codex-poem.service
 - `/root/codex_task_types.txt`
 - `/root/codex_task_history.tsv`
 - `/root/codex-daily-*.txt`
-- `/root/codex-poem-web/data/auth.json`
+- `/root/codex_wake/data/auth.json`
 - 正式 TLS 证书和私钥，使用安全的密钥备份方案
 
 `recovery.json` 是临时连续性状态，不是长期业务数据。备份恢复状态时应先停止调度服务，确保状态文件、TUI 工作目录和 Codex 会话是一致快照。
