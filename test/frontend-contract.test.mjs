@@ -47,6 +47,8 @@ test('frontend literal id references exist and account data controls have stable
   assert.match(html, /面板时间按北京时间 UTC\+8 显示/u);
   assert.match(script, /const DEFAULT_API_ACCOUNT_MODEL = 'gpt-6-astra';/u);
   assert.match(html, /id="api-account-model"[^>]+placeholder="gpt-6-astra"/u);
+  assert.match(script, /sessionRotationSeconds/u);
+  assert.match(html, /name="sessionRotationSeconds"/u);
 });
 
 test('web deployment unit uses the documented workspace paths', async () => {

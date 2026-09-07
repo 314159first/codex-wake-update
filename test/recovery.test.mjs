@@ -202,6 +202,32 @@ test('duplicate output is rejected and the same logical slots continue', async (
   assert.ok(calls >= 3);
 });
 
+test('stale failed sessions are deleted and the same slot task starts a fresh session', async () => {
+  const calls = [];
+  const deleted = [];
+  const sessionId = '00000000-0000-4000-8000-000000000001';
+  const result = await runRecoverySession({
+    tasks: tasks(),
+    config: baseConfig({ concurrency: 1, maxLaunches: 6, sessionRotationSeconds: 0.01 }),
+    runWorker: (task, options) => {
+      calls.push({ task: task.id, sessionId: options.sessionId });
+      if (calls.length < 3) return delayedResult({ status: 'error', category: 'server', detail: '503', sessionId }, calls.length === 1 ? 1 : 20, options.signal);
+      return delayedResult({ status: 'success', raw: 'fresh session result' }, 1, options.signal);
+    },
+    deleteSession: async (value) => { deleted.push(value); },
+    hardDeadlineMs: Date.now() + 2000,
+    randomInt: (min) => min
+  });
+  assert.equal(result.kind, 'success');
+  assert.equal(calls[0].sessionId, null);
+  assert.equal(calls[1].sessionId, sessionId);
+  assert.equal(calls[2].sessionId, null);
+  assert.equal(calls[0].task, calls[1].task);
+  assert.equal(calls[1].task, calls[2].task);
+  assert.equal(deleted.length, 1);
+  assert.equal(deleted[0].sessionId, sessionId);
+});
+
 test('authentication and relay client rejection continue without a local pause by default', async () => {
   for (const [category, kind] of [['auth', 'auth'], ['client_forbidden', 'client_forbidden']]) {
     const calls = [];

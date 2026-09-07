@@ -195,7 +195,7 @@ CONFIG_FILE=/root/codex-poem.env /root/codex_poem_daemon.sh --check-config
 | `RECENT_DEDUP_COUNT` | 去重时检查的最近历史条数 |
 | `MAX_OUTPUT_CHARS` | 单条内容的最大字符数 |
 
-并发恢复默认关闭。启用后，新一轮生成先在隔离的 tmux PTY 中运行一个交互式 `codex` TUI；不会调用 `codex exec`，也不会伪造客户端标识。每个权限为 0700 的槽位工作目录通过一次性 Codex profile 标记为 trusted，TUI 结束后立即删除该 profile，项目不会改写用户的全局 Codex 信任配置。发生错误后，调度器锁存恢复模式并补齐固定槽位。每个槽位绑定一个任务和一个 Codex 会话 UUID，后续失败或超时通过 `codex resume` 重启同一会话，不会重新抽取任务。服务重启或时间窗切换后仍直接恢复这批并发槽位，只有成功提交内容后，下一轮才重新从单进程开始。
+并发恢复默认关闭。启用后，新一轮生成先在隔离的 tmux PTY 中运行一个交互式 `codex` TUI；不会调用 `codex exec`，也不会伪造客户端标识。每个权限为 0700 的槽位工作目录通过一次性 Codex profile 标记为 trusted，TUI 结束后立即删除该 profile，项目不会改写用户的全局 Codex 信任配置。发生错误后，调度器锁存恢复模式并补齐固定槽位。每个槽位绑定一个任务和一个 Codex 会话 UUID，通常通过 `codex resume` 重启同一会话，不会重新抽取任务；同一会话连续无有效结果达到 `SESSION_ROTATION_SECONDS` 后，会先删除已验证属于本槽位的旧会话，再用同一任务新建会话。服务重启或时间窗切换后仍直接恢复这批并发槽位，只有成功提交内容后，下一轮才重新从单进程开始。
 
 第一个通过格式与去重检查的结果胜出，其余 TUI 进程会被终止。结果写入历史后，调度器只按本轮记录的 UUID 删除自己创建的会话。单批达到启动数或时长限制后立即重置批次计数，继续同一批槽位、任务和会话，不会因为批次限制增加随机暂停。
 
@@ -207,6 +207,7 @@ CONFIG_FILE=/root/codex-poem.env /root/codex_poem_daemon.sh --check-config
 | `RECOVERY_MAX_SECONDS` | 单批恢复的最长秒数 |
 | `WORKER_STAGGER_MIN_SECONDS` / `WORKER_STAGGER_MAX_SECONDS` | 相邻进程启动的随机错峰范围 |
 | `MAX_WORKER_STARTS_PER_MINUTE` | 每分钟允许启动的最大进程数 |
+| `SESSION_ROTATION_SECONDS` | 同一槽位会话连续无有效结果达到此秒数后轮换会话；默认 `60`，填 `0` 关闭。新会话仍计入每分钟启动上限 |
 | `RECOVERY_TASK_MODE` | `distinct` 为并发任务互不相同，`same` 为使用同一任务 |
 | `*_ERROR_PAUSE_ENABLED` / `*_ERROR_PAUSE_SECONDS` | 每类错误独立控制是否固定暂停以及暂停秒数；关闭时立即继续 |
 | `RECOVERY_STATE_FILE` | 固定槽位、任务、会话 UUID 和锁存状态的持久化文件 |

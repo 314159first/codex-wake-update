@@ -176,6 +176,10 @@ function newSlot(task, index) {
     cwd: null,
     launchCount: 0,
     restartCount: 0,
+    sessionCreatedAt: null,
+    sessionFailureCount: 0,
+    sessionRotationCount: 0,
+    lastSessionRotationAt: null,
     startedAt: null,
     endedAt: null,
     globalWait: null,
@@ -215,6 +219,10 @@ function normalizeState(saved, tasks, config, todayTaskIds, randomInt) {
     slot.task = { ...taskMap.get(slot.task.id) };
     if (slot.status === 'running') slot.status = 'waiting';
     slot.pid = null;
+    slot.sessionCreatedAt = slot.sessionId ? (slot.sessionCreatedAt || slot.startedAt || null) : null;
+    slot.sessionFailureCount = Number.isInteger(slot.sessionFailureCount) && slot.sessionFailureCount >= 0 ? slot.sessionFailureCount : 0;
+    slot.sessionRotationCount = Number.isInteger(slot.sessionRotationCount) && slot.sessionRotationCount >= 0 ? slot.sessionRotationCount : 0;
+    slot.lastSessionRotationAt = slot.lastSessionRotationAt || null;
   }
   saved.launchTimestamps = Array.isArray(saved.launchTimestamps) ? saved.launchTimestamps : [];
   saved.batch = saved.batch || { startedAt: Date.now(), launches: 0, pauseUntil: null, pauseCategory: null };
@@ -308,6 +316,11 @@ function recoverySnapshot(state, config) {
     pid: slot.pid,
     launchCount: slot.launchCount,
     restartCount: slot.restartCount,
+    sessionCreatedAt: slot.sessionCreatedAt,
+    sessionAgeSeconds: slot.sessionCreatedAt ? Math.max(0, Math.floor((now - Date.parse(slot.sessionCreatedAt)) / 1000)) : null,
+    sessionFailureCount: slot.sessionFailureCount,
+    sessionRotationCount: slot.sessionRotationCount,
+    lastSessionRotationAt: slot.lastSessionRotationAt,
     startedAt: slot.startedAt,
     endedAt: slot.endedAt,
     globalWait: slot.globalWait || null,
@@ -379,7 +392,8 @@ export async function runRecoverySession({
   hardDeadlineMs,
   randomInt = randomInteger,
   stateStore = null,
-  initialState = null
+  initialState = null,
+  deleteSession = null
 }) {
   let state = normalizeState(initialState || await stateStore?.load(), tasks, config, todayTaskIds, randomInt);
   const active = new Map();
@@ -438,6 +452,38 @@ export async function runRecoverySession({
     return Math.max(1, state.launchTimestamps[0] + 60_000 - now);
   }
 
+  function sessionNeedsRotation(slot, now = Date.now()) {
+    if (!slot.sessionId || !slot.sessionCreatedAt || config.sessionRotationSeconds <= 0) return false;
+    const createdAt = Date.parse(slot.sessionCreatedAt);
+    return Number.isFinite(createdAt) && now - createdAt >= config.sessionRotationSeconds * 1000;
+  }
+
+  async function rotateSessionIfNeeded(slot) {
+    if (!sessionNeedsRotation(slot)) return false;
+    const oldSessionId = slot.sessionId;
+    const oldSessionFile = slot.sessionFile;
+    if (typeof deleteSession === 'function') {
+      try {
+        await deleteSession({ sessionId: oldSessionId, sessionFile: oldSessionFile, generationId: state.generationId, slotId: slot.id });
+        log(`${slot.id} rotated stale Codex session ${oldSessionId} after ${config.sessionRotationSeconds}s without a valid result`);
+      } catch (error) {
+        log(`${slot.id} could not delete stale Codex session ${oldSessionId}: ${clampText(error.message)}`);
+      }
+    } else {
+      log(`${slot.id} rotated stale Codex session ${oldSessionId} without a delete callback`);
+    }
+    slot.sessionId = null;
+    slot.sessionFile = null;
+    slot.client = null;
+    slot.cliVersion = null;
+    slot.sessionCreatedAt = null;
+    slot.sessionFailureCount = 0;
+    slot.sessionRotationCount += 1;
+    slot.lastSessionRotationAt = new Date().toISOString();
+    await publish();
+    return true;
+  }
+
   async function launch(slot) {
     const now = Date.now();
     const controller = new AbortController();
@@ -446,6 +492,7 @@ export async function runRecoverySession({
     slot.status = 'running';
     slot.pid = null;
     slot.startedAt = new Date(now).toISOString();
+    if (slot.sessionId && !slot.sessionCreatedAt) slot.sessionCreatedAt = slot.startedAt;
     slot.endedAt = null;
     slot.globalWait = null;
     slot.lastError = null;
@@ -464,7 +511,12 @@ export async function runRecoverySession({
       sessionFile: slot.sessionFile,
       signal: controller.signal,
       onState: async (update) => {
+        const previousSessionId = slot.sessionId;
         Object.assign(slot, update);
+        if (slot.sessionId && slot.sessionId !== previousSessionId) {
+          slot.sessionCreatedAt = update.sessionCreatedAt || new Date().toISOString();
+          slot.sessionFailureCount = 0;
+        }
         await publish();
       }
     }).then((result) => ({ slot, result }), (error) => ({
@@ -503,6 +555,7 @@ export async function runRecoverySession({
           catch (error) { if (error.code === 'ABORT_ERR') break; throw error; }
         }
         if (signal?.aborted || Date.now() >= hardDeadlineMs) break;
+        await rotateSessionIfNeeded(slot);
         await launch(slot);
       }
 
@@ -523,8 +576,13 @@ export async function runRecoverySession({
       slot.pid = null;
       slot.endedAt = new Date().toISOString();
       slot.globalWait = null;
+      const previousSessionId = slot.sessionId;
       if (result.sessionId) slot.sessionId = result.sessionId;
       if (result.sessionFile) slot.sessionFile = result.sessionFile;
+      if (slot.sessionId && slot.sessionId !== previousSessionId) {
+        slot.sessionCreatedAt = result.sessionCreatedAt || slot.sessionCreatedAt || slot.startedAt || new Date().toISOString();
+        slot.sessionFailureCount = 0;
+      }
 
       let category = result.category || 'unknown';
       let content = '';
@@ -552,12 +610,16 @@ export async function runRecoverySession({
       }
 
       slot.status = 'waiting';
+      slot.sessionFailureCount = Number(slot.sessionFailureCount || 0) + 1;
       slot.lastCategory = category;
       slot.lastError = clampText(result.detail || (category === 'duplicate' ? 'duplicate recent content' : 'invalid generated content'));
       if (category === 'session_missing' || category === 'client_mismatch') {
         slot.sessionId = null;
         slot.sessionFile = null;
         slot.client = null;
+        slot.cliVersion = null;
+        slot.sessionCreatedAt = null;
+        slot.sessionFailureCount = 0;
       }
       const action = actionFor(category, config);
       if (action === 'stop') {
@@ -647,6 +709,7 @@ function loadRuntimeConfig() {
     staggerMinSeconds: envInteger('WORKER_STAGGER_MIN_SECONDS', 1, 0, 60),
     staggerMaxSeconds: envInteger('WORKER_STAGGER_MAX_SECONDS', 3, 0, 60),
     maxStartsPerMinute: envInteger('MAX_WORKER_STARTS_PER_MINUTE', 10, 1, 600),
+    sessionRotationSeconds: envInteger('SESSION_ROTATION_SECONDS', 60, 0, 86400),
     taskMode: envChoice('RECOVERY_TASK_MODE', 'distinct', TASK_MODES),
     avoidTodaySuccessfulTasks: envBoolean('AVOID_TODAY_SUCCESSFUL_TASKS', true),
     maxOutputChars: envInteger('MAX_OUTPUT_CHARS', 80, 1, 10000),
@@ -726,6 +789,11 @@ async function runCli() {
     classifyFailure,
     log
   });
+  const deleteOwnedSession = async ({ sessionId, sessionFile, generationId }) => {
+    const ids = await ownedSessionIds({ generationId, slots: [{ sessionId, sessionFile }] }, runner.workRoot);
+    if (!ids.length) throw new Error(`refusing to delete unverified Codex session ${sessionId}`);
+    await runner.deleteSession(sessionId);
+  };
 
   if (process.argv[2] === '--finalize') {
     const generationId = process.argv[3];
@@ -768,7 +836,8 @@ async function runCli() {
       signal: abortController.signal,
       hardDeadlineMs,
       stateStore,
-      initialState: saved
+      initialState: saved,
+      deleteSession: deleteOwnedSession
     });
     if (result.kind === 'success') {
       process.stdout.write(`${result.generationId}\t${result.task.id}\t${result.task.name}\t${result.content}\n`);

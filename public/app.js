@@ -563,7 +563,8 @@
       pid.textContent = worker.pid > 0 ? String(worker.pid) : '--';
       const counts = document.createElement('span');
       counts.className = 'slot-counts';
-      counts.textContent = `${Number(worker.launchCount || 0)} / ${Number(worker.restartCount || 0)}`;
+      counts.textContent = `${Number(worker.launchCount || 0)} / ${Number(worker.restartCount || 0)} / ${Number(worker.sessionRotationCount || 0)}`;
+      counts.title = `启动 ${Number(worker.launchCount || 0)} 次，重启 ${Number(worker.restartCount || 0)} 次，换会话 ${Number(worker.sessionRotationCount || 0)} 次`;
       const elapsed = document.createElement('small');
       elapsed.className = 'slot-elapsed';
       elapsed.dataset.startedAt = worker.startedAt || '';
@@ -1016,7 +1017,8 @@
       pid.textContent = worker.pid > 0 ? String(worker.pid) : '--';
       const counts = document.createElement('span');
       counts.className = 'slot-counts';
-      counts.textContent = `${Number(worker.launchCount || 0)} / ${Number(worker.restartCount || 0)}`;
+      counts.textContent = `${Number(worker.launchCount || 0)} / ${Number(worker.restartCount || 0)} / ${Number(worker.sessionRotationCount || 0)}`;
+      counts.title = `启动 ${Number(worker.launchCount || 0)} 次，重启 ${Number(worker.restartCount || 0)} 次，换会话 ${Number(worker.sessionRotationCount || 0)} 次`;
       const elapsed = document.createElement('small');
       elapsed.className = 'slot-elapsed';
       elapsed.dataset.startedAt = worker.startedAt || '';
@@ -1333,6 +1335,7 @@
     form.elements.workerStaggerMinSeconds.value = state.config.workerStaggerMinSeconds;
     form.elements.workerStaggerMaxSeconds.value = state.config.workerStaggerMaxSeconds;
     form.elements.maxWorkerStartsPerMinute.value = state.config.maxWorkerStartsPerMinute;
+    form.elements.sessionRotationSeconds.value = state.config.sessionRotationSeconds;
     form.elements.recoveryTaskMode.value = state.config.recoveryTaskMode;
     form.elements.avoidTodaySuccessfulTasks.checked = state.config.avoidTodaySuccessfulTasks;
     errorPauseFields.forEach(([enabledName, secondsName]) => {
@@ -1424,6 +1427,7 @@
     state.config.workerStaggerMinSeconds = Number(form.elements.workerStaggerMinSeconds.value);
     state.config.workerStaggerMaxSeconds = Number(form.elements.workerStaggerMaxSeconds.value);
     state.config.maxWorkerStartsPerMinute = Number(form.elements.maxWorkerStartsPerMinute.value);
+    state.config.sessionRotationSeconds = Number(form.elements.sessionRotationSeconds.value);
     state.config.recoveryTaskMode = form.elements.recoveryTaskMode.value;
     state.config.avoidTodaySuccessfulTasks = form.elements.avoidTodaySuccessfulTasks.checked;
     errorPauseFields.forEach(([enabledName, secondsName]) => {
@@ -1454,6 +1458,7 @@
       workerStaggerMinSeconds: config.workerStaggerMinSeconds,
       workerStaggerMaxSeconds: config.workerStaggerMaxSeconds,
       maxWorkerStartsPerMinute: config.maxWorkerStartsPerMinute,
+      sessionRotationSeconds: config.sessionRotationSeconds,
       recoveryTaskMode: config.recoveryTaskMode,
       avoidTodaySuccessfulTasks: config.avoidTodaySuccessfulTasks,
       ...Object.fromEntries(errorPauseFields.flatMap(([enabledName, secondsName]) => [
@@ -1516,6 +1521,7 @@
     integer('workerStaggerMinSeconds', config.workerStaggerMinSeconds, 0, 60, '请输入 0 至 60 的整数');
     integer('workerStaggerMaxSeconds', config.workerStaggerMaxSeconds, 0, 60, '请输入 0 至 60 的整数');
     integer('maxWorkerStartsPerMinute', config.maxWorkerStartsPerMinute, 1, 600, '请输入 1 至 600 的整数');
+    integer('sessionRotationSeconds', config.sessionRotationSeconds, 0, 86400, '请输入 0 至 86400 的整数');
     if (config.workerStaggerMinSeconds > config.workerStaggerMaxSeconds) {
       fieldError('workerStaggerMaxSeconds', '启动错峰上限不能短于下限', $('#config-form'));
       valid = false;

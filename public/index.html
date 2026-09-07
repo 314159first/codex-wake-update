@@ -145,7 +145,7 @@
             </div>
             <div class="recovery-table-scroll">
               <div class="recovery-table recovery-table-head" aria-hidden="true">
-                <span>槽位</span><span>任务</span><span>状态</span><span>会话 UUID</span><span>PID</span><span>启动 / 重启</span><span>运行时间</span><span>最近错误</span>
+                <span>槽位</span><span>任务</span><span>状态</span><span>会话 UUID</span><span>PID</span><span>启动 / 重启 / 换会话</span><span>运行时间</span><span>最近错误</span>
               </div>
               <div id="recovery-workers" class="recovery-workers"></div>
             </div>
@@ -202,6 +202,7 @@
                   <label class="field"><span>单批最大启动数</span><span class="unit-input"><input name="recoveryMaxLaunches" type="number" min="1" max="100" step="1" required><em>个</em></span><small class="field-help">成功、失败和超时启动都计入总数</small><small class="field-error" data-error-for="recoveryMaxLaunches"></small></label>
                   <label class="field"><span>单批最长时间</span><span class="unit-input"><input name="recoveryMaxSeconds" type="number" min="30" max="3600" step="1" required><em>秒</em></span><small class="field-help">达到限制后立即重置批次计数，继续相同槽位与任务</small><small class="field-error" data-error-for="recoveryMaxSeconds"></small></label>
                   <label class="field"><span>每分钟最大启动数</span><span class="unit-input"><input name="maxWorkerStartsPerMinute" type="number" min="1" max="600" step="1" required><em>个</em></span><small class="field-error" data-error-for="maxWorkerStartsPerMinute"></small></label>
+                  <label class="field"><span>同一会话无成功轮换时间</span><span class="unit-input"><input name="sessionRotationSeconds" type="number" min="0" max="86400" step="1" required><em>秒</em></span><small class="field-help">默认 60 秒；超过后删除旧会话，以同一任务新建会话。填 0 表示关闭</small><small class="field-error" data-error-for="sessionRotationSeconds"></small></label>
                   <label class="field"><span>启动错峰下限</span><span class="unit-input"><input name="workerStaggerMinSeconds" type="number" min="0" max="60" step="1" required><em>秒</em></span><small class="field-error" data-error-for="workerStaggerMinSeconds"></small></label>
                   <label class="field"><span>启动错峰上限</span><span class="unit-input"><input name="workerStaggerMaxSeconds" type="number" min="0" max="60" step="1" required><em>秒</em></span><small class="field-error" data-error-for="workerStaggerMaxSeconds"></small></label>
                 </div>
@@ -353,7 +354,7 @@
                 </div>
                 <div class="recovery-table-scroll account-worker-scroll">
                   <div class="recovery-table recovery-table-head" aria-hidden="true">
-                    <span>槽位</span><span>任务</span><span>状态</span><span>会话 UUID</span><span>PID</span><span>启动 / 重启</span><span>运行时间</span><span>最近错误</span>
+                    <span>槽位</span><span>任务</span><span>状态</span><span>会话 UUID</span><span>PID</span><span>启动 / 重启 / 换会话</span><span>运行时间</span><span>最近错误</span>
                   </div>
                   <div id="account-runtime-workers" class="recovery-workers"></div>
                 </div>
