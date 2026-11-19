@@ -29,7 +29,7 @@ test('account wrapper exports isolated paths without using the interactive Codex
         ...process.env,
         CODEX_ACCOUNTS_ROOT: root,
         CODEX_WAKE_DAEMON: fakeDaemon,
-        CODEX_WAKE_CODEX_BIN: '/opt/codex-wake/cli/0.153.4/codex',
+        CODEX_WAKE_CODEX_BIN: '/opt/codex-wake/cli/0.170.0/codex',
         CODEX_SHARED_CONFIG_FILE: sharedConfig,
         CODEX_SHARED_TASK_FILE: taskFile
       },
@@ -47,7 +47,7 @@ test('account wrapper exports isolated paths without using the interactive Codex
   assert.equal(lines[1], path.join(codexHome, 'sessions'));
   assert.equal(lines[2], path.join(accountRoot, 'recovery.json'));
   assert.equal(lines[3], path.join(accountRoot, 'history.tsv'));
-  assert.equal(lines[4], '/opt/codex-wake/cli/0.153.4/codex');
+  assert.equal(lines[4], '/opt/codex-wake/cli/0.170.0/codex');
   assert.equal(lines[5], sharedConfig);
   assert.equal(lines[6], taskFile);
   assert.equal(lines[7], id);

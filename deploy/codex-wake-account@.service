@@ -16,7 +16,7 @@ Environment=LC_ALL=C.UTF-8
 Environment=CODEX_ACCOUNTS_ROOT=/root/.local/share/codex-wake/accounts
 Environment=CODEX_SHARED_CONFIG_FILE=/root/codex-poem.env
 Environment=CODEX_SHARED_TASK_FILE=/root/codex_task_types.txt
-Environment=CODEX_WAKE_CODEX_BIN=/opt/codex-wake/cli/0.153.4/codex
+Environment=CODEX_WAKE_CODEX_BIN=/opt/codex-wake/cli/0.170.0/codex
 Environment=CODEX_WAKE_HISTORY_STORE_HELPER=/root/codex-wake-runtime/bin/codex_history_store.mjs
 Environment=CODEX_WAKE_FILE_LOGGING=1
 ExecStartPre=/root/codex_wake_account.sh %i --check-config

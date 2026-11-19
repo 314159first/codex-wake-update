@@ -13,7 +13,7 @@
 - Ubuntu Server 22.04 或 24.04。
 - systemd 作为 init 系统。
 - Node.js 20+。
-- Codex CLI 0.153.4。当前实现依赖交互式 TUI、`resume`、`delete --force`、`--no-alt-screen` 和会话 JSONL 格式，并固定完整平台 runtime bundle。
+- Codex CLI 0.170.0。当前实现依赖交互式 TUI、`resume`、`delete --force`、`--no-alt-screen` 和会话 JSONL 格式，并固定完整平台 runtime bundle。
 - `/usr/bin/tmux`。
 - root 用户。
 

@@ -18,8 +18,8 @@ bin/install_runtime.sh
 固定 CLI：
 
 ```bash
-CODEX_VERSION=0.153.4
-CODEX_NATIVE="$(find -L /opt/codex-cli/current/node_modules "$(npm root -g)" -type f -path '*/vendor/*/bin/codex' -perm /111 2>/dev/null | head -n 1)"
+CODEX_VERSION=0.170.0
+CODEX_NATIVE="$(find -L "$(npm root -g)" /opt/codex-cli/current/node_modules -type f -path '*/vendor/*/bin/codex' -perm /111 2>/dev/null | head -n 1)"
 bin/install_pinned_codex.sh "$CODEX_NATIVE" "$CODEX_VERSION"
 /opt/codex-wake/cli/$CODEX_VERSION/codex --version
 (cd /opt/codex-wake/cli/$CODEX_VERSION && sha256sum -c SHA256SUMS)
@@ -72,7 +72,7 @@ chmod -R go-rwx "$BACKUP_DIR"
 不要覆盖旧目录，也不要自动跟随 `/usr/local/bin/codex` 更新。
 
 ```bash
-NEW_VERSION=0.150.0
+NEW_VERSION=0.170.0
 NEW_NATIVE=/path/to/new/native/codex
 bin/install_pinned_codex.sh "$NEW_NATIVE" "$NEW_VERSION"
 ```
@@ -95,7 +95,7 @@ bin/install_pinned_codex.sh "$NEW_NATIVE" "$NEW_VERSION"
 5. 检查 `task_complete`。
 6. 使用 `codex delete --force` 删除测试会话。
 
-验证通过后，把 `deploy/codex-wake-account@.service` 中的 `CODEX_WAKE_CODEX_BIN` 改为新路径，执行 `systemctl daemon-reload`，再逐个重启账户。保留旧版本目录至少一个发布周期。
+验证通过后，在 `deploy/codex-wake-account@.service` 和 `deploy/codex-poem-web.service` 中把 `CODEX_WAKE_CODEX_BIN` 改为新路径。部署两个单元并执行 `systemctl daemon-reload` 后，逐个重启正在运行的账户，再重启面板。保留旧版本目录至少一个发布周期。
 
 Web 服务使用新固定路径启动后，会把所有现有账户 `account.json` 中的 `cliVersion` 校准为实际固定版本，保证面板与后续结构化历史不再沿用旧版本标记。固定 CLI 不可用时跳过校准，面板仍可启动并显示诊断状态。
 
@@ -103,7 +103,7 @@ Web 服务使用新固定路径启动后，会把所有现有账户 `account.jso
 
 代码回滚：恢复备份的源目录和已安装脚本，执行 `systemctl daemon-reload`，重启 Web 面板和受影响账户。
 
-CLI 回滚：把模板的 `CODEX_WAKE_CODEX_BIN` 改回旧目录，daemon-reload 后逐个重启。账户自己的 config、auth 和 sessions 不需要迁移。
+回滚 CLI 时，将账户模板和面板单元的 `CODEX_WAKE_CODEX_BIN` 指回旧目录。执行 `systemctl daemon-reload` 后，逐个重启运行中的账户和面板。
 
 账户误归档：在所有相关服务停止后，把 `/root/.local/share/codex-wake/archive/<UUID>-<时间>` 移回 `accounts/<UUID>`，再执行：
 
