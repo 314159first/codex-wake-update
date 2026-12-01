@@ -16,7 +16,7 @@ Environment=PANEL_TLS_CERT=/root/codex_wake/certs/server.crt
 Environment=PANEL_TLS_KEY=/root/codex_wake/certs/server.key
 Environment=PANEL_AUTH_FILE=/root/codex_wake/data/auth.json
 Environment=CODEX_ACCOUNTS_ROOT=/root/.local/share/codex-wake/accounts
-Environment=CODEX_WAKE_CODEX_BIN=/opt/codex-wake/cli/0.170.0/codex
+Environment=CODEX_WAKE_CODEX_BIN=/opt/codex-wake/cli/0.172.0/codex
 ExecStart=/usr/bin/node /root/codex_wake/server.mjs
 Restart=on-failure
 RestartSec=5

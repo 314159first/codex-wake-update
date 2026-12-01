@@ -18,7 +18,7 @@ bin/install_runtime.sh
 固定 CLI：
 
 ```bash
-CODEX_VERSION=0.170.0
+CODEX_VERSION=0.172.0
 CODEX_NATIVE="$(find -L "$(npm root -g)" /opt/codex-cli/current/node_modules -type f -path '*/vendor/*/bin/codex' -perm /111 2>/dev/null | head -n 1)"
 bin/install_pinned_codex.sh "$CODEX_NATIVE" "$CODEX_VERSION"
 /opt/codex-wake/cli/$CODEX_VERSION/codex --version
@@ -72,7 +72,7 @@ chmod -R go-rwx "$BACKUP_DIR"
 不要覆盖旧目录，也不要自动跟随 `/usr/local/bin/codex` 更新。
 
 ```bash
-NEW_VERSION=0.170.0
+NEW_VERSION=0.172.0
 NEW_NATIVE=/path/to/new/native/codex
 bin/install_pinned_codex.sh "$NEW_NATIVE" "$NEW_VERSION"
 ```
